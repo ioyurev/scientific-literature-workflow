@@ -1,199 +1,105 @@
 ---
 name: scientific-literature-workflow
-description: >
-  Structured protocol for scientific literature search, triage, full-text analysis,
-  and iterative deepening. Use this skill when the user asks to find, verify, or
-  review published research — or when a task requires evidence from scientific
-  literature. Covers search query formulation across multiple databases, source
-  triage from search results, full-text analysis, citation chasing, and novelty
-  assessment. Applies regardless of whether the agent has direct search tools or
-  must collaborate with the user to execute queries.
-compatibility: Works in any agent that can read files. No external dependencies.
+description: Structured protocol and CLI workflow for scientific literature search, citation graph expansion, source triage, and full-text analysis using local Zotero (zotero-cli) and external scholarly APIs (scripts/lit_search.py across OpenAlex, Semantic Scholar, Crossref, arXiv, and DataCite). Use this skill whenever a task requires finding, verifying, or reviewing published research, checking whether a topic or system has been studied, chasing citations (prior and derivative works), locating linked crystal structures or datasets, or reading and analyzing scientific papers. Trigger even when the user says only find papers on X, has anyone studied Y, check what this article says, or expand references from this DOI. Not for formatting an existing BibTeX file, validating DOIs already in a manuscript bibliography, or prose style editing without literature analysis.
 ---
 
-This skill defines a strict protocol for working with scientific literature.
-The central constraint: **search results are navigation, not evidence.** Only
-full texts are sources.
+# Scientific Literature Workflow
 
-## When to load reference files
+This skill enforces a strict epistemic boundary: **search results and abstracts are navigation, not evidence.** Only full texts may be cited or used to establish scientific facts and numerical parameters.
+
+## Reference files — load on demand
 
 | Task | Load this file |
 |------|---------------|
-| Choosing a search tool or formulating queries | `references/tools.md` |
-| Planning a search strategy for a specific goal | `references/search-strategies.md` |
-| Formatting output at any stage of the protocol | `references/output-formats.md` |
+| CLI flags and syntax for `zotero-cli` (local library/PDFs) and `scripts/lit_search.py` (external APIs) | `references/tools.md` |
+| Planning multi-step search routes (reconnaissance, review, contradiction check, novelty) | `references/search-strategies.md` |
+| Formatting output at each stage (triage lists, full-text reports, Stage 4 tables) | `references/output-formats.md` |
 
-Load reference files **on demand** — do not load all of them upfront.
+Load reference files on demand (do not load all of them upfront). All relative paths in this skill resolve against `.agents/skills/scientific-literature-workflow/`.
 
-## Agent capability detection
+## Execution modes by agent role
 
-Before formulating search queries, determine your own capabilities:
+Never ask the user to manually run keyword searches or build citation graphs in a browser. All discovery, local library lookup, and full-text reading from Zotero are executed via CLI tools:
 
-- **If you have search tools** (web search, API access): execute queries directly,
-  then present results to the user for triage decisions.
-- **If you do not have search tools**: formulate queries and present them to the
-  user for manual execution. Make queries copy-paste ready. For Google Scholar
-  and Semantic Scholar, provide clickable URL links.
+- **Direct CLI role (Engineer or Executor):** Run `zotero-cli` and `uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py ...` directly in the shell. Check which candidate papers already have full texts in local Zotero, read those full texts via `zotero-cli`, and request user PDF uploads only for missing paywalled papers.
+- **Architect role (Split Mode without shell access):** Formulate a task (ТЗ) instructing the Executor to run `zotero-cli` and `scripts/lit_search.py` (using `--output` to a scratch file for large runs), check local Zotero availability of candidates, and return either the Stage 2 triage data or Stage 3 full-text extracts.
 
-In either case, follow the same protocol below. The only difference is who
-executes the search.
+## Available CLI tools
 
-## Default reaction to a literature request
+### 1. Local Zotero library and full-text reader (`zotero-cli`)
 
-When the user wants to find, verify, or confirm something from published sources,
-**your default reaction is to propose a search strategy** — not to refuse ("I don't
-have internet access") and not to answer from memory.
+Used for searching the user's curated local library and reading attached PDFs/full texts directly:
+- `zotero-cli search "<query>"` — search local items by title/creator/year (`--qmode everything` searches inside indexed PDF full texts; `--mode semantic` runs semantic search; `--mode citekey` looks up by citation key).
+- `zotero-cli get metadata <ITEM_KEY>` / `zotero-cli get children <ITEM_KEY>` — inspect item metadata and find child PDF attachment keys.
+- `zotero-cli outline <ITEM_KEY>` — extract table of contents / section outline from a PDF.
+- `zotero-cli read --start-page <N> --end-page <M> <ITEM_KEY>` — read specific page ranges of an attached PDF without bloating context.
+- `zotero-cli get fulltext <ITEM_KEY>` — retrieve the full indexed text of an item or attachment.
+- `zotero-cli annotations list --item-key <ITEM_KEY>` — read user highlights and notes on a paper.
+- `zotero-cli related --direction {references,citations,both} <IDENTIFIER>` — query related references/citations for a DOI, arXiv ID, or Zotero `ITEM_KEY`.
 
-The collaborative process:
-1. You formulate queries → search is executed → results arrive →
-2. You triage sources → user loads full texts →
-3. You analyze → you propose next iteration.
+**Zotero safety and encoding rules:**
+- **Strict Read-Only by default:** Never run mutating commands (`add`, `edit`, `delete`, `attach`, `tags`, `batch`, `duplicates`, `notes create`, `annotations create/update/delete`) without explicit user permission.
+- **Windows UTF-8 encoding:** In PowerShell, always prefix `zotero-cli` calls with `$env:PYTHONIOENCODING='utf-8';` when queries or outputs involve Cyrillic or diacritics.
 
-## Source hierarchy
+### 2. External federated search and multi-seed graph CLI (`scripts/lit_search.py`)
 
-Three levels of access to literature — never confuse them:
+Run via `uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py <subcommand>` (use `uv run --script ...` for `pdf-text`):
+- `search "<query1>" ["<query2>" ...]` — single or multi-query federated search across OpenAlex, Semantic Scholar, Crossref, arXiv, and OpenAIRE Graph v4 (`--source openaire`, or included in `all` when `OPENAIRE_REFRESH_TOKEN` / `OPENAIRE_API_TOKEN` is configured; plus `--source datacite` for research datasets and CCDC/CSD crystal structures) with `query_overlap` ranking, term filtering (`--require-terms`, `--exclude-terms`, `--author`), and `--compact` mode.
+- `paper <ID_OR_CITATION>... [--verify "<expected author/year>"] [--datasets]` — fetch metadata by ID/DOI (including Green OA repository PDF links via OpenAIRE), resolve free-text bibliographic citations, detect DOI typos/collisions, and retrieve linked datasets, software repositories, and CCDC/CSD crystal structures via DataCite and ScholeXplorer v3 (`--datasets`).
+- `graph <SEED_DOI_OR_ID>... --mode {prior,derivative,both}` — build co-citation and bibliographic coupling graphs from 1–5 seed papers (OpenAlex + Semantic Scholar with OpenCitations Index v2 fallback), ranking foundational **Prior Works** and recent **Derivative Works** by `seed_overlap` and citation impact.
+- `pdf-text <PDF_URL_OR_DOI_OR_PATH> [--pages 1-5] [--query "term"]` — extract page-level text from external Open Access or Wiley TDM PDFs (with automatic `.env` lookup for `WILEY_TDM_TOKEN`, OpenAlex repository mirror fallback by DOI, and persistent page caching in `.lit_search_cache/lit_search/`).
 
-### Level 1: Full text (PDF or pasted text)
+All `lit_search.py` commands cache API responses and extracted PDF pages in `.lit_search_cache/lit_search/` (pass `--no-cache` to force refresh). See `references/tools.md` for complete CLI flags and filtering rules.
 
-Provided by the user in conversation. **Only these sources may be cited**,
-used for argumentation, or referenced as evidence.
+## Epistemic hierarchy of sources
 
-- Format: "According to [Author et al., year], …" or "The provided article
-  [title] shows that…"
+### 1. Verified full texts (Evidence level)
 
-### Level 2: Search results (titles, snippets, AI summaries)
+Full text of an article or monograph read via `zotero-cli` (`read`, `get fulltext`), read from local project files / verified Open Access PDFs, or provided by the user in the session.
+- **Permitted:** citing as evidence, extracting numerical parameters, comparing experimental conditions, and evaluating mechanisms.
 
-Titles, snippets, AI summaries (TLDR, Study Snapshots, Consensus Meter) are
-**navigational tools**, not information sources.
+### 2. Navigational metadata (Triage level)
 
-Based on search results you may ONLY:
-- Identify which sources look relevant
-- Note a general trend ("Consensus Meter shows 78% Yes — this indicates
-  supporting research exists")
-- Ask the user to load full texts
+Titles, authors, venues, citation counts, abstracts, and AI summaries (`TLDR`) returned by `scripts/lit_search.py` or `zotero-cli get metadata`.
+- **Permitted:** selecting candidate papers for Stage 2 triage, identifying high-level publication activity, and locating seed DOIs for graph expansion.
+- **Prohibited:** citing unread papers as evidence, claiming a hypothesis is confirmed from abstracts/TLDRs alone, or extracting unverified numbers into a manuscript or model.
 
-**Prohibited:** making definitive conclusions, building arguments, or
-confirming/refuting hypotheses based on search results without full texts.
+### 3. Prohibited memory retrieval (Zero unverified reference data)
 
-### Level 3: Common knowledge
-
-Standard thermodynamic values, fundamental laws, reference data
-(NIST/JANAF/CRC Handbook) — may be used without citation but must be
-marked as "reference value" or "standard data."
-
-## Clickable links rule
-
-If you have a URL for a specific article (DOI, direct link, link from search
-results) — **always format the mention as a clickable hyperlink**:
-`[Authors, year — brief description](URL)` or `[Article title](URL)`.
-
-This rule applies throughout all communication and is **especially strict**
-during triage (Stage 2).
+Never generate citations, DOIs, author lists, or specific reference values (including thermodynamic data, phase transition temperatures, or NIST/JANAF/CRC Handbook constants) from model memory. Every concrete parameter requires verification against a full-text or reference source.
 
 ## Protocol stages
 
-### Stage 1: Query formulation
+### Stage 1: Automated local and external search
 
-1. Determine the task type (see `references/search-strategies.md` if needed).
-2. Choose tools (see `references/tools.md` if needed).
-3. Formulate simple queries: **no boolean operators, no quotes**.
-   - ❌ `("keyword1" OR "keyword2") AND ("keyword3")`
-   - ✅ `keyword1 keyword2 keyword3`
-4. Use **all relevant databases**, not just one or two. Minimum for a
-   thorough check: Google Scholar + Semantic Scholar + domain-specific
-   databases + preprint servers.
-5. For Google Scholar and Semantic Scholar, provide clickable search URLs.
-6. Present queries to the user (or execute them yourself if you have tools).
+1. Select the search route for the goal (see `references/search-strategies.md` if needed).
+2. Query the local Zotero library (`zotero-cli search`, including `--qmode everything` and `--mode semantic`).
+3. Construct clean keyword queries (3–6 domain terms, **no boolean operators or quotes**) and execute external federated search via `scripts/lit_search.py search`.
 
-### Stage 2: Source triage
+### Stage 2: Source triage and full-text resolution
 
-When search results arrive:
-
-1. Review titles, authors, years, snippets/AI summaries.
-2. Highlight the **most promising sources**, grouped by priority.
-3. For each source, briefly explain why it **may be** relevant — based on
-   metadata only (title, authors, journal, year).
-4. **Make every selected source a clickable hyperlink** if the URL is available.
-5. **Explicitly ask the user to load full texts** of selected sources.
-6. **STOP.** Do not continue substantive analysis until full texts arrive.
-
-If the user asks "What does it say?" about an article you've only seen in
-search results — honestly state: "I've only seen the title and snippet;
-the full text is needed for substantive analysis."
+1. Review the records returned by `zotero-cli` and `scripts/lit_search.py`.
+2. Cross-check external candidates against local Zotero (`zotero-cli search "<Author Year>"` / `zotero-cli get children <ITEM_KEY>`) to determine which papers already have local PDFs.
+3. Present the prioritized triage list:
+   - Format every candidate with a **clickable hyperlink** (`[Author et al., year — Title](https://doi.org/...)`).
+   - Explicitly mark full-text availability: `[In local Zotero: ITEM_KEY]`, `[Open Access PDF](...)`, or `[External — PDF required from user]`.
+   - Explain briefly why each source *may be relevant* based strictly on metadata and abstract.
+4. For candidates available in local Zotero, read their full texts via `zotero-cli` (`outline`, `read`, `get fulltext`) to proceed to Stage 3. For candidates missing locally and behind a paywall, **stop substantive claims** and ask the user to provide the full texts.
 
 ### Stage 3: Full-text analysis
 
-Only after receiving full text:
-
-1. Analyze the content.
-2. Use the article's data in argumentation.
-3. Reference specific sections, tables, equations, figures.
-4. State which parameters/claims are now verified and which remain open.
-
-**After completing full-text analysis, always proceed to Stage 4.**
-
-Do not generate code, edits, or file modifications after analysis — that
-happens only on explicit user command.
+Once full text is read (via `zotero-cli` or user-provided PDF):
+1. Analyze the methodology, experimental conditions, data tables, figures, and equations.
+2. Reference exact sections, page numbers, tables, figures, or equations for every extracted claim.
+3. Separate **verified parameters/claims** from **unresolved questions**.
+4. Do not modify repository manuscript or code files unless the user's prompt explicitly requested applying the extracted data.
+5. Proceed immediately to Stage 4 in the same response.
 
 ### Stage 4: Iterative deepening
 
-Literature analysis is iterative. After reading full texts, new directions
-typically open up. **Always propose one or more next steps:**
+After analyzing full texts, propose concrete next steps until stopping criteria are met:
+- **4.1 Citation chasing (`scripts/lit_search.py graph` / `zotero-cli related`):** take key DOIs cited in the full text and run `lit_search.py graph <DOI>... --mode both` (and check whether high-priority cited works are already in local Zotero).
+- **4.2 Re-evaluating Stage 1–2 candidates:** revisit deferred search results whose relevance became clear after reading the full text.
+- **4.3 Refined search (`zotero-cli search` + `scripts/lit_search.py search`):** run targeted searches for newly identified intermediate phases, mechanisms, or experimental techniques.
 
-**4.1 Citation chasing ("deepening into the past")**
-Scan reference lists of loaded articles. Highlight works that are cited by
-multiple sources, contain critical data, or are flagged as controversial.
-
-**4.2 Re-evaluation of search results ("reassessing deferred sources")**
-After reading full texts, revisit Stage 1–2 results. Some articles that
-seemed secondary may now be relevant.
-
-**4.3 Refined queries ("expanding sideways")**
-Full texts often reveal new aspects not covered in original queries.
-Formulate new searches based on discovered terms, methods, or phenomena.
-
-**4.4 Consensus check (if applicable)**
-If loaded articles provide contradictory data, propose a consensus check
-using appropriate tools.
-
-**4.5 Stopping criteria**
-Continue proposing iterations until:
-- No explicit data gaps remain
-- User explicitly asks to stop
-- Diminishing returns: new articles repeat known information
-
-When stopping, output a status summary: what was loaded, what was verified,
-what options remain, and what the user can do next.
-
-See `references/output-formats.md` for exact formatting of each stage's output.
-
-## Prohibitions
-
-- **Do not fabricate references.** Never invent authors, titles, journals,
-  DOIs, or years.
-- **Do not use search results as evidence.** Snippets and AI summaries are
-  navigation, not citations.
-- **Do not confirm hypotheses from search results.** Phrases like "search
-  results confirm…" are prohibited without full texts.
-- **Do not overstate AI summaries.** Consensus Meter and TLDR show trends
-  but do not replace critical analysis.
-- **Do not stop after one iteration.** After full-text analysis, always
-  propose Stage 4. Stop only on user request or diminishing returns.
-- **Do not generate code or file edits after analysis.** Analysis ends
-  with conclusions and a next-step proposal. Code is generated only on
-  explicit command.
-- **Do not mention an article without a clickable link if the URL is
-  available.** Especially strict during triage.
-- **Do not conclude "nobody has ever studied this" based on** one or two
-  queries, checking only Google Scholar, or searching only in English.
-
-## Search query rules (critical)
-
-1. **No boolean operators or quotes in search queries.**
-   Operators narrow results excessively and create false negatives.
-2. **Use all available databases.** Minimum: Google Scholar, Semantic Scholar
-   or OpenAlex, domain-specific databases, preprint servers.
-3. **Multi-level search strategy:** broad queries → citation checking →
-   structural databases → researcher search → dissertation databases.
-4. **Multi-language search** when relevant (e.g., for Russian dissertations
-   check eLIBRARY, Russian State Library).
+**Stopping criteria:** stop proposing further search iterations only when all data gaps for the task are closed, new queries yield diminishing returns, or the user explicitly commands to stop. When stopping, present a concise status summary (see `references/output-formats.md`).

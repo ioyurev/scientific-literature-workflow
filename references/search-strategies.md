@@ -1,157 +1,78 @@
 # Search strategies by task type
 
-Load this file when you need to plan a search strategy for a specific goal.
+Use these operational playbooks to coordinate `zotero-cli` (local library and PDF full texts) and `scripts/lit_search.py` (external APIs and multi-seed citation graphs). For output templates at each stage, load `references/output-formats.md`.
 
-## Quick reconnaissance of a new topic
+## 1. Quick reconnaissance of a new topic
 
-**Goal:** Understand what is known, find 5–10 key works.
+**Goal:** Understand the state of the art, check what is already in the user's Zotero library, and identify 5–10 foundational and recent papers.
 
-**Strategy:**
-1. **Semantic Scholar / Scholar Labs** → conceptual query → select key
-   relevant articles.
-2. **Consensus Quick Search** → check consensus on key questions.
-3. **ResearchRabbit** → add seeds → find Prior Works (foundational) and
-   Derivative Works (recent).
-
-**Template recommendation to user:**
-
-> For quick reconnaissance I recommend:
->
-> 1. **Semantic Scholar** (conceptual search):
->    ```
->    [Research question in natural language]
->    ```
->    Filters: Field of Study = [relevant fields]; Year = [range].
->    Sort: Most Influential.
->
-> 2. **Consensus Quick Search**:
->    ```
->    [Yes/no question about the topic]
->    ```
->    Check Consensus Meter and Quick Summary.
->
-> 3. **ResearchRabbit**:
->    Add seed articles from step 1 → open tabs:
->    - Prior Works (foundational)
->    - Derivative Works (recent)
->
-> Load full texts of selected articles for analysis.
+**Execution sequence:**
+1. **Local Zotero check:** Run `zotero-cli search "<topic keywords>"` and `zotero-cli search --mode semantic "<topic description>"` to see which papers and PDFs the user already has locally.
+2. **External high-impact & recent sweeps:**
+   - `lit_search.py search "<topic keywords>" --sort citations --limit 10`
+   - `lit_search.py search "<topic keywords>" --year-from <current_year - 5> --sort citations --limit 10`
+3. **Graph expansion from seeds:** Pick the 2–3 most relevant DOIs from steps 1–2 and run:
+   ~~~bash
+   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <DOI_1> <DOI_2> --mode both --limit 10
+   ~~~
+   Papers with `Seed overlap: 2` in `Prior Works` are the core methodological roots; papers with `Seed overlap: 2` in `Derivative Works` are the closest modern follow-ups.
+4. **Triage & local resolution (Stage 2 → Stage 3):** Cross-check top candidates against `zotero-cli search`. Read locally available full texts via `zotero-cli get fulltext` or `zotero-cli read --start-page ...`, and present the triage list requesting user PDFs only for missing external works.
 
 ---
 
-## Literature review (dissertation/article)
+## 2. Comprehensive literature review (chapter or review paper)
 
-**Goal:** Find 30–50 articles, extract data, create a table, write a review.
+**Goal:** Collect 30–50 relevant works across local Zotero and external databases, verify completeness via citation graphs, and extract comparative data from full texts.
 
-**Strategy:**
-1. **Google Scholar / Semantic Scholar** → comprehensive coverage (keywords
-   + filters).
-2. **Elicit Find Papers** → create a table with Custom Columns (methods,
-   results, limitations).
-3. **Consensus Deep Search** (1 of 3 free) → automated review of ~50
-   articles.
-4. **ResearchRabbit** → citation graph to check completeness (any important
-   works missed?).
-
-**Template recommendation to user:**
-
-> For a literature review I recommend a combined strategy:
->
-> **Stage 1. Search (Google Scholar + Semantic Scholar):**
-> - Google Scholar: `[broad keywords for the topic]`
-> - Semantic Scholar: conceptual query + filters (Field, Year, Open Access)
-> - Select relevant articles.
->
-> **Stage 2. Data extraction (Elicit):**
-> - Interface: Find Papers
->   ```
->   [Research question with scope and date range]
->   ```
-> - Create Custom Columns:
->   - [Column 1 relevant to topic]
->   - [Column 2 relevant to topic]
->   - Main findings
->   - Limitations
->
-> **Stage 3. Automated review (Consensus Deep Search, 1 of 3):**
-> ```
-> [Broad review question with date range]
-> ```
->
-> **Stage 4. Completeness check (ResearchRabbit):**
-> - Add most-cited articles as seeds.
-> - Check References / Cited by — any methodologically important works
->   missed?
->
-> Load full texts for detailed analysis.
+**Execution sequence:**
+1. **Decompose by subtopics:** Split the review scope into 3–5 thematic axes (e.g., synthesis routes, crystal structure, phase equilibria, transport properties, thermodynamic modeling).
+2. **Local + external multi-query sweep:**
+   - Query local Zotero (`zotero-cli search --qmode everything "<subtopic>"`, `zotero-cli annotations list` / `synthesize` if thematic tags or collections exist).
+   - Run `lit_search.py search "<subtopic>" --limit 15 --output <scratch>/subtopic_N.md`.
+3. **Completeness check via co-citation graph:** Select 3–5 anchor DOIs across the subtopics and run `lit_search.py graph <DOI_1> <DOI_2> <DOI_3> --mode both --limit 20` to catch foundational works using older nomenclature.
+4. **Full-text analysis:** Read all locally available items via `zotero-cli` (`outline` + `read` or `get fulltext`) and request missing priority PDFs from the user in thematic batches.
 
 ---
 
-## Systematic review (PRISMA)
+## 3. Targeted parameter or method verification
 
-**Goal:** Complete coverage, screening, data extraction, risk of bias.
+**Goal:** Verify a specific numerical value (temperature, enthalpy, lattice parameter, kinetic constant) or experimental protocol against primary full texts.
 
-**Strategy:**
-1. **Google Scholar** → comprehensive (including grey literature).
-2. **Semantic Scholar** → semantic search + Highly Influential Citations.
-3. **Elicit Find Papers** → filters by Study type (RCT, Systematic Review)
-   + screening table.
-4. **Elicit Pro or Covidence** (if available) — automated screening,
-   extraction forms, risk of bias.
+**Execution sequence:**
+1. **Local full-text search first:** Run `zotero-cli search --qmode everything "<substance/formula> <parameter>"` to locate exact mentions inside PDFs already stored in Zotero.
+2. **Targeted page reading:** For matching Zotero items, run `zotero-cli outline <ITEM_KEY>` and `zotero-cli read --start-page <N> --end-page <M> <ITEM_KEY>` (or `zotero-cli get fulltext <ITEM_KEY>`) to inspect the exact table, figure caption, or experimental section.
+3. **External verification & forward chasing:** Run `lit_search.py search "<substance> <property>" --limit 10` and `lit_search.py graph <PRIMARY_DOI> --mode derivative --limit 15` (or `zotero-cli related --direction citations <PRIMARY_DOI>`) to check whether subsequent works confirmed, refined, or corrected the reported value.
+4. **Strict Stage 2–3 gate:** Never accept a numerical value from an abstract or secondary citation alone without inspecting the primary full text.
 
 ---
 
-## Long-term monitoring
+## 4. Resolving contradictions between sources
 
-**Goal:** Automatically receive new publications on a topic.
+**Goal:** Determine why Author A (DOI 1) and Author B (DOI 2) report conflicting results and find comparative studies.
 
-**Strategy:**
-1. **Semantic Scholar Research Feeds** → create topic folders → enable Feeds.
-2. **Google Scholar Alerts** → for specific terms.
-3. **ResearchRabbit** → add seeds → configure Digest and Alerts.
-4. **OpenAlex API** → programmatic download of new articles
-   (filter by `from_updated_date`).
-
----
-
-## Bibliometric analysis
-
-**Goal:** Citation graph, collaboration map, institutional productivity.
-
-**Strategy:**
-1. **OpenAlex API** → download metadata with filters (countries,
-   institutions, years, citation count).
-2. **Python/R** → build citation graph, collaboration map.
-3. **Semantic Scholar** → Highly Influential Citations for qualitative
-   analysis.
-4. **ResearchRabbit** → graph visualization for presentations.
+**Execution sequence:**
+1. **Compare primary experimental conditions in full text:** Read the methods and results sections of both papers (via `zotero-cli read` / `get fulltext` if in Zotero, or from loaded PDFs), comparing sample purity, synthesis route, atmosphere, calibration standard, and measurement protocol.
+2. **Joint derivative intersection:** Run `lit_search.py graph` with both conflicting DOIs as seeds:
+   ~~~bash
+   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <DOI_1> <DOI_2> --mode derivative --limit 20
+   ~~~
+3. **Inspect co-citing papers (`Seed overlap: 2`):** Any paper in `Derivative Works` with `Seed overlap: 2` cites *both* conflicting studies and is the highest-probability source for an explicit analysis of the discrepancy.
+4. **Inspect shared roots (`--mode prior`):** Check whether the two studies relied on different reference assessments or structural models.
 
 ---
 
-## Novelty assessment
+## 5. Novelty assessment ("Has anyone studied X?")
 
-**Goal:** Determine whether a specific research question has been studied.
+**Goal:** Establish whether a specific system, composition, reaction route, or phenomenon has been previously published.
 
-**Critical rules:**
-- **Never conclude "nobody has ever studied this"** based on one or two
-  queries, checking only Google Scholar, or searching only in English.
-- Use a multi-level strategy:
-  1. Broad keyword queries (3–5 keywords) across multiple databases.
-  2. Check ALL citations of key works found.
-  3. Search domain-specific structural databases (if applicable).
-  4. Search for active researchers in the area.
-  5. Check dissertations and grant databases.
-- For non-English-language research, check local databases
-  (e.g., eLIBRARY and Russian State Library for Russian dissertations).
+**Critical epistemic rule:** Never conclude that a topic has never been studied based on a single phrasing or a single database. An absence claim is bounded strictly by the queries and databases actually executed.
 
-**Template recommendation to user:**
-
-> To assess novelty I propose searching the following databases:
->
-> [List of simple queries WITHOUT operators for 5–7 different databases]
->
-> Please execute these queries and provide:
-> - Titles of relevant articles
-> - Screenshots of the first 3–5 pages of results
->
-> Only after receiving results can I assess scientific novelty.
+**Execution sequence:**
+1. **Local library sweep:** Search local Zotero across full texts (`zotero-cli search --qmode everything "<formula/system>"`) and semantic index (`zotero-cli search --mode semantic "<query>"`).
+2. **External nomenclature expansion:** Run at least 4–6 separate `lit_search.py search` queries (`--source all`) covering:
+   - Exact chemical formula and IUPAC/mineralogical names;
+   - Broader parent class (e.g., general rare-earth sulfides if a specific binary/ternary seems absent);
+   - Key method + system combinations.
+3. **Neighborhood snowballing:** Take the 2–3 closest adjacent papers found in Steps 1–2 and run `lit_search.py graph <DOI_1> <DOI_2> --mode both --limit 20` (and `zotero-cli related`) to verify that no relevant work exists under unexpected titles in their reference or citation networks.
+4. **Author trajectory check:** Run `lit_search.py search "<lead author surname> <system keyword>"` for the principal research groups active in the adjacent system.
+5. **Report exact coverage:** List every executed query across `zotero-cli` and `lit_search.py` (`openalex`, `s2`, `crossref`, `arxiv`), identify the closest boundary works, read their full texts if in Zotero, and request full texts of any external boundary works to confirm the target regime was not covered inside a subsection or appendix.

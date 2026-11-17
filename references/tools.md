@@ -1,132 +1,195 @@
-# Literature search tools
+# CLI tools: `zotero-cli` and `scripts/lit_search.py`
 
-Load this file when you need to choose a search tool or formulate queries
-for a specific database.
+Literature workflows combine two complementary CLI entrypoints:
+1. **`zotero-cli`** — searches the user's curated local Zotero library and reads attached full-text PDFs, outlines, page ranges, and user annotations.
+2. **`scripts/lit_search.py`** — queries external scholarly APIs (OpenAlex, Semantic Scholar, Crossref, arXiv) for global discovery, abstract retrieval, and multi-seed co-citation graphs.
 
-## Comparison table
+---
 
-| Tool | Primary function | When to use | Key limitations | Free access |
-|------|-----------------|-------------|-----------------|-------------|
-| **Google Scholar** | Universal search across all disciplines | Keyword search, standards, grey literature | No AI analysis, no API | Full |
-| **Google Scholar Labs** | AI search with research questions | Multi-faceted research questions | Limited access (waitlist), English only | Limited |
-| **Consensus** | Consensus checking, automated reviews | "Does X help with Y?" questions, Deep Search for reviews | Quick unlimited; Pro/Deep limited (3/month Free) | Freemium |
-| **Semantic Scholar** | Semantic search + citation analysis | Highly Influential Citations, Research Feeds, monitoring | TLDR only for CS/biomedicine | Full |
-| **ResearchRabbit** | Citation graph exploration | Expanding from 1–3 seed articles, visualization | Requires seed articles, up to 50 seed/search Free | Freemium |
-| **OpenAlex** | Programmable database with API | Bibliometric analysis, bulk downloads | Requires programming, 100k credits/day limit | Freemium (API) |
-| **Elicit** | AI assistant for literature reviews | Data extraction from articles, tables, Research Reports | 2 Reports/month, 4 PDFs in Paper Chat on Basic | Freemium |
-| **SciSpace** | AI for reading and analyzing PDFs | Chat with PDF, explaining complex fragments | 100 credits/month on Free | Freemium |
-| **Perplexity AI** | Web search with AI summarization | Quick answers with citations, current information | 5 Pro/Deep Research per day on Free | Freemium |
-| **Connected Papers** | Citation-based relationship visualization | Graph navigation from 1 seed article, Prior/Derivative Works | 5 graphs/month on Free | Freemium |
+## 1. Local library and full-text reader (`zotero-cli`)
 
-## Decision tree: choosing a tool
+### 1.1 Safety and encoding guardrails
 
-```text
-I have a specific article and want to:
-├─ Find similar works → ResearchRabbit / Connected Papers
-├─ Understand how it's cited (support/criticism) → Semantic Scholar
-└─ Ask questions about the text → SciSpace / Elicit Paper Chat
+- **Strict Read-Only policy:** By default, agents must use only read-only subcommands (`search`, `get`, `outline`, `read`, `path`, `related`, `annotations list`, `synthesize`, `coverage`). Mutating commands (`add`, `edit`, `delete`, `attach`, `tags`, `batch`, `duplicates`, `notes create`, `annotations create/update/delete`) are strictly forbidden unless the user explicitly orders a Zotero database modification.
+- **Windows UTF-8 wrapper:** When running in PowerShell on Windows with Cyrillic or diacritic characters, always set `PYTHONIOENCODING`:
+  ~~~powershell
+  powershell -NoProfile -Command "$env:PYTHONIOENCODING='utf-8'; zotero-cli search '...'"
+  ~~~
 
-I have no articles, I want to find literature on a topic:
-├─ Simple keyword search → Google Scholar
-├─ Research question (multi-faceted) → Scholar Labs / Consensus
-├─ Semantic search (understands synonyms) → Semantic Scholar / Perplexity
-└─ Check consensus ("does X help with Y?") → Consensus
+### 1.2 Searching local Zotero (`zotero-cli search`)
 
-I need an automated review/table:
-├─ Literature review (auto-generation) → Consensus Deep Search / Elicit Report
-├─ Table with extracted data → Elicit (Custom Columns)
-└─ Bibliometric analysis → OpenAlex API
+~~~bash
+# Standard title / creator / year search
+zotero-cli search "Surname 2020 keyword"
 
-I need monitoring of new publications:
-├─ By topic → Semantic Scholar Research Feeds / Google Scholar Alerts
-├─ By author → Semantic Scholar Author Alerts / ResearchRabbit
-└─ By key article (new citations) → Semantic Scholar
-```
+# Full-text search inside all indexed PDFs in Zotero
+zotero-cli search --qmode everything "phase transition enthalpy"
 
-## Quick-start checklist
+# Semantic vector search across the local library
+zotero-cli search --mode semantic "thermodynamic modeling of rare earth sulfides"
 
-| # | Question | If yes → tool |
-|---|----------|--------------|
-| 1 | User has a specific article? | ResearchRabbit / Connected Papers |
-| 2 | Simple keyword search? | Google Scholar |
-| 3 | Consensus check ("does X help with Y?")? | Consensus |
-| 4 | Automated review (Deep Search)? | Consensus / Elicit |
-| 5 | Table with extracted data? | Elicit |
-| 6 | Citation analysis (support/criticism)? | Semantic Scholar |
-| 7 | Monitoring new publications? | Semantic Scholar / Google Scholar Alerts |
-| 8 | Bibliometric analysis? | OpenAlex |
-| 9 | Graph visualization? | ResearchRabbit / Connected Papers |
-| 10 | User can code? | OpenAlex (otherwise — web tools) |
+# Lookup by Better BibTeX citation key or tag
+zotero-cli search --mode citekey "author2020_topic"
+zotero-cli search --mode tag "calphad"
+~~~
 
-## Query format by tool
+| Option | Values / Default | Purpose |
+|--------|------------------|---------|
+| `--mode` | `items` (default), `semantic`, `citekey`, `tag`, `advanced`, `notes` | Select search engine mode |
+| `--qmode` | `titleCreatorYear` (default), `everything` | `everything` searches inside full texts of indexed PDFs |
+| `--collection` | `COLLECTION_KEY` | Restrict search to a specific Zotero collection |
+| `--limit` | int | Cap number of returned items |
+| `--all-libraries` | flag | Search across all accessible local Zotero libraries |
+| `--json` | flag | Emit structured JSON envelope on `stdout` instead of Markdown |
 
-| Tool | Query format | Example |
-|------|-------------|---------|
-| Google Scholar | Keywords (no quotes, no `author:`) | `CALPHAD rare earth thermodynamic modeling` |
-| Scholar Labs | Full research question | `How does temperature influence phase stability in oxide ceramics?` |
-| Consensus | Yes/no or research question | `Does annealing improve phase purity in oxide ceramics?` |
-| Semantic Scholar | Conceptual or with operators | `How do grain boundaries affect ionic conductivity?` |
-| ResearchRabbit | DOI/title of 1–3 seed articles | `10.1016/j.example.2023.12345` |
-| OpenAlex | API query with filters | `?filter=publication_year:2020-2025,is_oa:true&search=oxide ceramics` |
-| Elicit | Research question (PICO-style) | `What synthesis methods achieve highest phase purity in oxide ceramics? Studies 2015–2025` |
+### 1.3 Inspecting items and reading full-text PDFs (Stage 2 & Stage 3)
 
-## Formatting clickable search URLs
+Once a parent `ITEM_KEY` is found via `zotero-cli search`:
 
-**Google Scholar:**
-```
-🔍 [your query description](https://scholar.google.com/scholar?q=keyword1+keyword2+keyword3)
-```
-Replace spaces with `+`.
+~~~bash
+# 1. Inspect metadata and BibTeX record
+zotero-cli get metadata <ITEM_KEY>
+zotero-cli get bibtex <ITEM_KEY>
 
-**Semantic Scholar:**
-```
-🔍 [your query description](https://www.semanticscholar.org/search?q=keyword1%20keyword2%20keyword3)
-```
-URL-encode special characters: spaces → `%20`.
+# 2. List child items (to find the attachment ITEM_KEY for the PDF) and disk path
+zotero-cli get children <ITEM_KEY>
+zotero-cli path <ATTACHMENT_OR_ITEM_KEY>
 
-**Other tools** (Elicit, Consensus, ResearchRabbit): specify the interface/mode
-and provide the query as a copyable code block.
+# 3. Inspect PDF table of contents / section outline before reading long documents
+zotero-cli outline <ITEM_KEY>
 
-## Tool-specific notes
+# 4. Read specific page ranges from the PDF (defaults to single page if --end-page omitted)
+zotero-cli read --start-page 1 --end-page 4 <ITEM_KEY>
 
-### Google Scholar
-- Do not use quotes (Scholar searches all words by default).
-- Do not use `author:` (misses name variants).
-- 3–6 keywords is optimal.
-- Check first 5–10 pages of results, not just the first.
+# 5. Extract complete indexed full text of the item/attachment
+zotero-cli get fulltext <ATTACHMENT_OR_ITEM_KEY>
 
-### Semantic Scholar
-- TLDR available for CS and biomedicine only.
-- Citation classification: Cites Methods / Results / Background.
-- Highly Influential Citations filter for finding methodologically
-  significant works.
-- Filters: Field of Study, Year, Open Access.
+# 6. Inspect user highlights/annotations and synthesize notes
+zotero-cli annotations list --item-key <ITEM_KEY>
+zotero-cli synthesize --collection <COLLECTION_KEY> --tag <TAG> --format markdown
+~~~
 
-### Elicit — interfaces
+### 1.4 Single-item citation lookup via `zotero-cli related`
 
-Always specify which Elicit interface to use:
+~~~bash
+zotero-cli related --direction both --limit 15 <DOI_OR_ARXIV_OR_ITEM_KEY>
+~~~
 
-1. **Find Papers** — search and create tables with extracted data.
-2. **Research Agent** — deep research question with automatic synthesis.
-3. **Report (Workflow)** — automated review (limited per month).
+---
 
-### Consensus
-- Quick Search: unlimited (analyzes up to 10 articles).
-- Deep Search: limited (3/month on Free).
-- Consensus Meter shows Yes/No/Possibly distribution — a trend indicator,
-  not evidence.
+## 2. External federated search and graph tool (`scripts/lit_search.py`)
 
-### ResearchRabbit
-- Does not work without seed articles.
-- Iterative refinement: add seeds → graph recalculates.
-- Prior Works = foundational; Derivative Works = recent.
+Invoke from the repository root via `uv run`:
 
-### Connected Papers
-- 5 graphs/month on Free.
-- Input: DOI or exact title of 1 article.
-- Does not understand keywords — only specific articles.
+~~~bash
+uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py <subcommand> [options]
+~~~
 
-### OpenAlex
-- Requires programming skills (Python/R).
-- CC0 license — can be used in commercial projects.
-- Filters: countries, institutions, Open Access, citation count.
+### 2.1 `search` — federated keyword search
+
+Queries OpenAlex, Semantic Scholar, Crossref, and arXiv simultaneously, reconstructs abstracts, deduplicates by DOI/title, and outputs Markdown or JSON:
+
+~~~bash
+uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py search "samarium sulfide phase diagram" \
+  --source all \
+  --limit 15 \
+  --year-from 2000 \
+  --year-to 2026 \
+  --sort relevance
+~~~
+
+| Option | Values / Default | Purpose |
+|--------|------------------|---------|
+| `queries` | 1+ strings (required) | One or more keyword queries (multi-query runs deduplicate and rank by `query_overlap`) |
+| `--source` | `all` (default: `openalex`+`s2`+`crossref`+`arxiv`, plus `openaire` when `OPENAIRE_REFRESH_TOKEN` is set in `.env`), `openalex`, `s2`, `crossref`, `arxiv`, `datacite`, `openaire` | Select a specific provider (`datacite` is opt-in for `search`; `openaire` uses cached 1-hour Bearer tokens refreshed automatically from 1-month `OPENAIRE_REFRESH_TOKEN`) |
+| `--limit` | int (default: `10`) | Maximum number of deduplicated results returned |
+| `--year-from` | int (optional) | Lower bound on publication year |
+| `--year-to` | int (optional) | Upper bound on publication year |
+| `--sort` | `relevance` (default), `citations`, `year` | Sort merged results by API relevance/`query_overlap`, citations, or recency |
+| `--oa-only` | flag | Keep only Open Access records with available PDF links |
+| `--require-terms` | comma-separated strings | Keep only records matching at least one term (word-boundary/formula aware for short symbols) |
+| `--exclude-terms` | comma-separated strings | Drop records matching any excluded term |
+| `--author` | string | Filter results by author surname substring |
+| `--compact` | flag | Omit full abstracts to keep multi-query sweeps compact |
+| `--format` | `markdown` (default), `json` | Output format (`stdout` or file) |
+| `--output` | path (optional) | Save output to a file (e.g., in a scratch directory) instead of `stdout` |
+| `--no-cache` | flag | Bypass the local disk cache in `.lit_search_cache/lit_search/` (supported on all subcommands) |
+| `--timeout` | float (default: `20.0`) | HTTP request timeout in seconds |
+
+### 2.2 `paper` — identifier lookup, citation resolution, and DOI typo verification
+
+~~~bash
+# Direct lookup by DOI, arXiv ID, or OpenAlex ID
+uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+  10.3934/matersci.2015.2.97 arXiv:2301.00001
+
+# Verify a suspect DOI against expected citation tokens (auto-resolves true DOI on mismatch)
+uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+  10.1515/znb-2018-0196 --verify "Hammer Hoppe 2019 Z. Naturforsch. B 74 59"
+
+# Resolve a free-text bibliographic reference without a known DOI
+uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+  "Hammer Hoppe 2019 Z. Naturforsch. B 74 59"
+
+# Fetch an article card together with all linked crystal structures (CCDC/CSD) and datasets (Zenodo/Dryad) via DataCite
+uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+  10.1515/znb-2018-0170 --datasets
+~~~
+
+> **Note on crystallographic identifiers (`CCDC` / `CSD` vs `ICSD`):** DataCite deterministically returns `CCDC` and `CSD` deposition numbers (`Structure IDs: CCDC ...` or `CSD ...`) from structured schema fields (`identifiers` / `alternateIdentifiers`). True **ICSD Collection Codes (`idnum`)** belong to the proprietary FIZ Karlsruhe database (`icsd.fiz-karlsruhe.de/api`) and are **not available** via any free open API. Never conflate `CSD`/`CCDC` deposition numbers with `ICSD` numbers.
+
+### 2.3 `graph` — multi-seed co-citation and bibliographic coupling
+
+Builds backward (`prior`) and forward (`derivative`) citation graphs around 1 to 5 seed papers (by DOI or ID):
+
+~~~bash
+uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph \
+  10.3934/matersci.2015.2.97 \
+  --mode both \
+  --limit 15
+~~~
+
+| Mode | Meaning | Ranking logic |
+|------|---------|---------------|
+| `prior` | **Prior Works (Foundational):** papers cited *by* the seed articles | Ranked by `seed_overlap` (how many seeds cite the paper, i.e., co-citation), Semantic Scholar `isInfluential` flag, and total citations |
+| `derivative` | **Derivative Works (Recent / Follow-up):** papers *citing* the seed articles | Ranked by `seed_overlap` (how many seeds the paper cites, i.e., bibliographic coupling), `isInfluential` flag, total citations, and publication year |
+| `both` | Outputs Seed Works, Prior Works, and Derivative Works in one pass | Combines both directions |
+
+### 2.4 External provider strengths
+
+| Provider | Key strengths | Metadata contributed |
+|----------|---------------|----------------------|
+| `openalex` | Broadest multidisciplinary coverage, high rate limit without API key, complete reference lists | Reconstructed full abstracts (`abstract_inverted_index`), Open Access PDF URLs, citation counts, batch `Prior` and `Derivative` works |
+| `s2` (Semantic Scholar) | AI-curated citation semantics and natural/materials/computer science depth | `tldr` summaries, `influentialCitationCount`, edge-level `isInfluential` flag, and citation `intents` (`methodology`, `result`, `background`) |
+| `crossref` | Authoritative publisher registry for journal articles, monographs, and proceedings | Canonical DOIs, exact publication dates, journal/container titles, publisher JATS abstracts |
+| `arxiv` | Immediate access to preprints and direct full-text PDFs | Preprint abstracts, versioned `arXiv` IDs, direct `https://arxiv.org/pdf/...` links, journal cross-references |
+| `datacite` | Primary research data registry (CCDC/CSD crystal structures, Zenodo, Figshare, Dryad) | Resolves dataset DOIs (`10.5517/...`, `10.5281/zenodo...`), extracts deterministic `CCDC`/`CSD` IDs, and finds datasets linked to article DOIs (`--datasets`) |
+| `opencitations` (fallback) | OpenCitations Index v2 (`api.opencitations.net/index/v2`) | Automatic edge fallback in `graph` when both OpenAlex and Semantic Scholar return zero links for a seed DOI |
+
+### 2.5 `pdf-text` — reading external Open Access & Wiley TDM PDFs (Stage 3)
+
+For papers already in local Zotero, always use `zotero-cli outline` and `zotero-cli read`. For external papers (by direct PDF URL or by DOI), invoke `pdf-text` via `uv run --script`:
+
+- **Wiley TDM API support:** If `WILEY_TDM_TOKEN` (or `WILEY_TDM_CLIENT_TOKEN`) is defined in `.env` or the environment, `pdf-text` automatically downloads full-text PDFs for Wiley DOIs (`10.1002/...`, `10.1111/...`) via `https://api.wiley.com/onlinelibrary/tdm/v1/articles/...`.
+- **OpenAlex repository mirror fallback:** For any DOI, if the publisher URL is blocked or unavailable, `pdf-text` checks all repository PDF mirrors listed in OpenAlex `locations`.
+- **Persistent two-tier cache (`.lit_search_cache/lit_search/`):** Downloaded `.pdf` files and extracted page arrays (`.pages.json`) are cached on disk under `.lit_search_cache/lit_search/pdf/`. Subsequent calls with different `--pages` or `--query` arguments read directly from `.pages.json` in milliseconds without network calls or re-running `pypdf`. Successful API responses are cached in `.lit_search_cache/lit_search/http/` for 7 days (use `--no-cache` to bypass).
+
+~~~bash
+uv run --script .agents/skills/scientific-literature-workflow/scripts/lit_search.py pdf-text \
+  "https://arxiv.org/pdf/2301.00001.pdf" \
+  --pages 1-4 \
+  --query "synthesis,lattice" \
+  --max-chars 15000
+
+# Pass a DOI directly (uses Wiley TDM token for Wiley DOIs or OpenAlex repository mirrors)
+uv run --script .agents/skills/scientific-literature-workflow/scripts/lit_search.py pdf-text \
+  10.1111/1467-923X.12168 --pages 1-2 --max-chars 5000
+~~~
+
+---
+
+## 3. Query formulation rules
+
+1. **Keep external keyword queries flat:** Pass 3–6 specific terms (`"lanthanide sesquisulfide crystal structure"`). Avoid `AND`, `OR`, `NOT`, parentheses, `author:`, or quotes inside `lit_search.py search`.
+2. **Check local Zotero both by metadata and full text:** Combine `zotero-cli search "<Author Year>"`, `zotero-cli search --qmode everything "<specific term or formula>"`, and `zotero-cli search --mode semantic "<conceptual phrase>"`.
+3. **Use `outline` + `read` for long PDFs:** For monographs or long articles in Zotero, run `zotero-cli outline <ITEM_KEY>` first, then read target pages with `zotero-cli read --start-page <N> --end-page <M> <ITEM_KEY>`.

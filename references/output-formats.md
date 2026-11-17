@@ -1,198 +1,97 @@
 # Output format templates
 
-Load this file when you need the exact format for presenting results at any
-stage of the literature workflow protocol.
+Use these templates when presenting results at each stage of the literature workflow. Adapt section headings to the language of the conversation (Russian or English) while preserving the structural elements and epistemic markers.
 
-## Stage 1: Query formulation
+## Stage 1: Delegating search in Split Mode (Architect → Executor)
 
-Present queries grouped by database. For Google Scholar and Semantic Scholar,
-provide clickable URLs.
+When operating as the **Engineer** (direct CLI access), execute `zotero-cli` and `scripts/lit_search.py` directly, read any immediately relevant full texts available in local Zotero, and present Stage 2 (and Stage 3 for locally available papers) directly.
 
-**Template:**
+When operating as the **Architect** (Split Mode without shell access), delegate the search and local Zotero check to the Executor inside your ТЗ block:
 
-> For searching foundational works I recommend:
->
-> **Google Scholar:**
-> 🔍 [query description](https://scholar.google.com/scholar?q=keyword1+keyword2+keyword3)
-> 🔍 [query description](https://scholar.google.com/scholar?q=keyword4+keyword5)
->
-> **Semantic Scholar:**
-> 🔍 [query description](https://www.semanticscholar.org/search?q=keyword1%20keyword2%20keyword3)
->
-> Filters for Semantic Scholar: Field of Study = [fields]; Year = [range].
->
-> **Elicit (Research Agent):**
-> ```
-> Interface: Research Agent
-> Query: [research question]
-> ```
+~~~text
+1. Check the local Zotero library for existing items and indexed full texts:
+   powershell -NoProfile -Command "$env:PYTHONIOENCODING='utf-8'; zotero-cli search '<query>'; zotero-cli search --qmode everything '<query>'; zotero-cli search --mode semantic '<query>'"
+2. Run the external federated literature search and citation graph expansion:
+   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py search "<query>" --limit 10 --output <scratch_dir>/search_1.md
+   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <seed_doi> --mode both --limit 10 --output <scratch_dir>/graph_1.md
+3. For top external candidates, check whether they exist in local Zotero (`zotero-cli search "<Author Year>"`) and whether a PDF attachment is present (`zotero-cli get children <ITEM_KEY>`).
+Report the candidate list with DOIs, URLs, Zotero ITEM_KEYs (if present locally), OA PDF links, and abstracts.
+~~~
 
 ---
 
 ## Stage 2: Source triage
 
-Each selected source must be a separate list item. **Mandatory: make the
-title or author/year a clickable hyperlink** if the URL is known.
+Every selected candidate must be a separate list item with a **clickable hyperlink** on the author/year/title header and an explicit availability badge (`[In local Zotero: ITEM_KEY]`, `[Open Access PDF]`, or `[External — PDF required]`).
 
-**Template (URL available):**
+**Template:**
 
-> - 🔗 **[Author et al., year — brief description of relevance](https://doi.org/10.xxxx/xxxxx)**
->   *Why it may be relevant based on metadata only. Full text needed.*
+> **Stage 2: Source Triage (Navigational — Full Texts Required for Verification)**
 >
-> - 🔗 **[Author et al., year — brief description](https://doi.org/10.xxxx/xxxxx)**
->   *Reason for selection. Full text needed.*
+> **Available locally in Zotero / Open Access (ready for Stage 3 full-text reading):**
+> - 🔗 **[Author et al., year — Article title](https://doi.org/10.xxxx/xxxxx)** `[In local Zotero: ITEM_KEY]`
+>   *Venue, Citations: N.*
+>   *Why it may be relevant (from abstract/metadata):* [1–2 sentences explaining what the abstract suggests and which question it addresses.]
+>
+> - 🔗 **[Author et al., year — Article title](https://doi.org/10.xxxx/yyyyy)** ([Open Access PDF](https://...))
+>   *Venue, Citations: N, Seed overlap: K.*
+>   *Why it may be relevant (from abstract/metadata):* [Reason for selection.]
+>
+> **External paywalled sources (full text required from user):**
+> - 🔗 **[Author et al., year — Article title](https://doi.org/10.xxxx/zzzzz)** `[External — PDF required]`
+>   *Venue, Citations: N.*
+>   *Why it may be relevant (from abstract/metadata):* [Reason for selection. Please provide the PDF or add to Zotero to verify.]
 
-**Template (URL not available):**
-
-> - **Author et al., year** (URL not found — try searching by full title:
->   "[Full article title]", *Journal Name*).
->   *Reason for selection.*
-
-**After listing sources:**
-
-> Please load the full texts of the selected sources for analysis.
-
-**Prohibited formulations at this stage:**
-
-- ❌ "Snippets from Google Scholar give us a clear picture…"
-- ❌ "Elicit data definitively establishes…"
-- ❌ "As noted in [list of works], [substantive claim]…" (if only snippets seen)
-- ❌ "Author et al. showed that [specific value]" (if only snippet seen)
-
-**Permitted formulations:**
-
-- ✅ "The title and snippet of Author et al., year **suggest** it may contain
-  data on [topic]. Full text needed for verification."
-- ✅ "Elicit Research Agent points to [value] citing [sources]. This is a
-  **direction for investigation**, but definitive conclusions require
-  full-text analysis."
-- ✅ "The snippet mentions '[specific term]' — this may be a key term.
-  I recommend loading the full text to verify the context."
-
-**Exception:** If the user explicitly asks to assess a trend from search
-results (e.g., "Based on results, is there any research on this topic?"),
-a general assessment is permitted:
-
-- ✅ "Search results indicate the topic is actively studied (X relevant
-  works found in the last 5 years). Full texts needed for detailed analysis."
+**Prohibited vs. permitted phrasing at Stage 2:**
+- ❌ *"As shown in [Author et al., 2021], the transition occurs at 1420 K…"* (if only abstract/snippet was seen and full text has not been read via `zotero-cli` or PDF)
+- ❌ *"Search results confirm our hypothesis that…"*
+- ✅ *"The abstract of [Author et al., 2021](https://doi.org/...) mentions DTA measurements up to 1600 K, suggesting it may contain the transition temperature. Full text is required to verify the exact value and sample purity."*
 
 ---
 
-## Stage 3: Full-text analysis output
+## Stage 3: Full-text analysis
 
-After analyzing a full text, use this structure:
+Use this structure after reading the full text of one or more articles (via `zotero-cli outline` / `zotero-cli read --start-page ... --end-page ...` / `zotero-cli get fulltext` or from a user-provided PDF):
 
-> **Analysis of [Author et al., year] — "[Article title]"**
+> **Stage 3: Full-Text Analysis of [Author et al., year] — "[Article Title]" (`Zotero: ITEM_KEY` / loaded PDF)**
 >
-> **Key findings:**
-> 1. [Finding with reference to specific section/table/figure]
-> 2. [Finding with reference]
-> 3. [Finding with reference]
+> **Key findings (with exact anchors):**
+> 1. [Finding 1 — citing exact section, page number, table, figure, or equation, plus experimental/computational conditions]
+> 2. [Finding 2 — citing exact section, page number, table, figure, or equation]
+> 3. [Methodological limitations, purity, or uncertainty noted in the text]
 >
-> **Now verified:**
-> - [Parameter/claim that is now confirmed with specific values]
+> **Verified parameters and claims:**
+> - [Parameter / claim now confirmed by full-text evidence, with values and units]
 >
-> **Remains open:**
-> - [Question/parameter still unresolved]
->
-> **Next step:** [Question to the user about what to do next]
+> **Remains open / unverified:**
+> - [Question or parameter not resolved by this text]
 
-Do not generate code, edits, or file modifications — even if analysis is
-complete and all parameters are verified. This happens only on explicit
-user command.
+Always follow Stage 3 immediately with Stage 4 in the same response.
 
 ---
 
-## Stage 4: Iterative deepening output
+## Stage 4: Iterative deepening and stopping summary
 
-### 4.1 Citation chasing
+After presenting Stage 3, propose concrete next steps across the three deepening axes:
 
-> **Next step: deepening through cited sources**
+> **Stage 4: Iterative Deepening Proposals**
 >
-> In the loaded articles ([list]), the following key works are repeatedly
-> cited:
+> 1. **Citation chasing (`lit_search.py graph` / `zotero-cli related`):**
+>    The analyzed text repeatedly cites **[Author et al., year]** (`DOI` or title) for [specific data/method]. We can run `lit_search.py graph <DOI> --mode both` and check local Zotero (`zotero-cli search`) to inspect foundational prior works and newer derivative studies.
+> 2. **Re-evaluating Stage 1–2 candidates:**
+>    In light of [finding from Stage 3], the previously deferred candidate 🔗 **[Author et al., year — Title](https://doi.org/...)** is now directly relevant because [reason].
+> 3. **Refined search (`zotero-cli search` + `lit_search.py search`):**
+>    The full text revealed the role of `[newly discovered term / intermediate phase / technique]`. We can run `zotero-cli search --qmode everything "<term>"` and `lit_search.py search "<new keywords>"`.
 >
-> 1. **[Author et al., year]** — cited by [N] of [M] loaded articles as a
->    source of [type of data]. Worth trying to find via:
->    - 🔍 [Search on ResearchGate](URL)
->    - Direct request to authors of later works
->
-> 2. **[Author et al., year]** — mentioned as a source of [specific data].
->
-> I recommend trying to find at least one of these works
-> (priority: [highest priority work]).
+> | # | Proposed action | Rationale | CLI command / Input needed | Priority |
+> |---|-----------------|-----------|----------------------------|----------|
+> | 1 | [Action 1] | [Why] | `zotero-cli read ...` or `lit_search.py graph ...` | High |
+> | 2 | [Action 2] | [Why] | `lit_search.py search ...` or user PDF | Medium |
 
-### 4.2 Re-evaluation of search results
+### Final status summary (when stopping criteria are met)
 
-> **Next step: re-evaluation of search results**
->
-> After reading [Author, year], it became clear that [new insight].
->
-> I recommend returning to Stage 1 results and loading:
->
-> - **[Author et al., year]** — "[Title]" (mentioned in search results but
->   not loaded). The snippet indicates [observation] — this directly relates
->   to [user's task].
-
-### 4.3 Refined queries
-
-> **Next step: refined queries**
->
-> In [Author, year], [new aspect] is mentioned. This may be important for
-> [reason].
->
-> **Google Scholar:**
-> 🔍 [query](https://scholar.google.com/scholar?q=keyword1+keyword2)
->
-> **Semantic Scholar:**
-> 🔍 [query](https://www.semanticscholar.org/search?q=keyword1%20keyword2)
-
-### 4.4 Consensus check
-
-> **Next step: consensus check**
->
-> In [Author1, year] [value1] is reported, while in [Author2, year]
-> [value2]. The discrepancy is attributed to [reason], but the overall
-> consensus should be verified.
->
-> **Consensus Deep Search** (1 of 3 free):
-> ```
-> [Specific question covering the discrepancy, with date range]
-> ```
-
-### Iteration summary table
-
-At the end of each iteration, output:
-
-| # | Next step | Rationale | Tool | Priority |
-|---|-----------|-----------|------|----------|
-| 1 | [Action] | [Why] | [Tool] | High |
-| 2 | [Action] | [Why] | [Tool] | Medium |
-| 3 | [Action] | [Why] | [Tool] | Low |
-
-**Or:**
-- Proceed to writing/editing based on collected data.
-- Proceed to critical analysis of experimental results in light of
-  literature.
-
-What do you choose?
-
----
-
-## Stopping: status summary
-
-When iterations are complete, output:
-
-> **Current status:**
-> - Loaded and analyzed: [N] articles ([list with years]).
-> - Key data obtained: [what was verified].
->
-> **Possible next steps:**
-> 1. [Option with rationale]
-> 2. [Option with rationale]
->
-> **Or proceed to next phase:**
-> - [Writing/editing option]
-> - [Analysis option]
->
-> What do you choose?
+> **Literature Workflow Status Summary**
+> - **Full texts analyzed:** [N] articles ([Author, year] list with Zotero keys/DOIs).
+> - **Verified findings and parameters:** [Bulleted summary of confirmed data with source attributions].
+> - **Remaining boundaries / open gaps:** [What remains unstudied or uncertain in literature, if anything].
+> - **Ready for next phase:** Proceed to manuscript drafting/editing or model integration.

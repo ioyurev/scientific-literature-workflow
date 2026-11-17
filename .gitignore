@@ -1,0 +1,6 @@
+# Local API/PDF cache produced by scripts/lit_search.py
+.lit_search_cache/
+
+# Python bytecode
+__pycache__/
+*.pyc
