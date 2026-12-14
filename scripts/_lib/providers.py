@@ -7,7 +7,7 @@ import re
 import unicodedata
 import urllib.parse
 import xml.etree.ElementTree as ET
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 from _lib.models import (
@@ -28,7 +28,6 @@ from _lib.models import (
     S2_HEX_ID_RE,
     S2_PAPER_FIELDS,
     S2_REF_FIELDS,
-    SECOND_INDEX,
     STOPWORDS,
     WORD_TOKEN_RE,
     YEAR_TOKEN_RE,
@@ -130,6 +129,34 @@ def _parse_openalex_work(item: dict[str, Any]) -> PaperRecord | None:
     raw_id = _clean_text(item.get("id"))
     short_id = raw_id.rsplit("/", maxsplit=1)[LAST_INDEX] if raw_id else None
 
+    vol: str | None = None
+    iss: str | None = None
+    pages_str: str | None = None
+    biblio = item.get("biblio")
+    if isinstance(biblio, dict):
+        vol = _clean_text(str(biblio["volume"])) if biblio.get("volume") else None
+        iss = _clean_text(str(biblio["issue"])) if biblio.get("issue") else None
+        fp = _clean_text(str(biblio["first_page"])) if biblio.get("first_page") else None
+        lp = _clean_text(str(biblio["last_page"])) if biblio.get("last_page") else None
+        if fp and lp and fp != lp:
+            pages_str = f"{fp}-{lp}"
+        else:
+            pages_str = fp or lp
+
+    funders_list: list[str] = []
+    grants_raw = item.get("grants")
+    if isinstance(grants_raw, list):
+        for g_obj in grants_raw:
+            if isinstance(g_obj, dict):
+                f_name = _clean_text(g_obj.get("funder_display_name")) or ""
+                award = _clean_text(g_obj.get("award_id")) or ""
+                if f_name and award:
+                    label = f"{f_name} [{award}]"
+                else:
+                    label = f_name or award
+                if label and label not in funders_list:
+                    funders_list.append(label)
+
     return PaperRecord(
         title=title,
         authors=tuple(authors),
@@ -145,6 +172,10 @@ def _parse_openalex_work(item: dict[str, Any]) -> PaperRecord | None:
         tldr=None,
         source=Provider.OPENALEX.value,
         external_id=short_id,
+        volume=vol,
+        issue=iss,
+        pages=pages_str,
+        funders=tuple(funders_list),
     )
 
 
@@ -276,6 +307,31 @@ def _parse_crossref_work(item: dict[str, Any]) -> PaperRecord | None:
     cit_raw = item.get("is-referenced-by-count")
     citation_count = int(cit_raw) if isinstance(cit_raw, int) else None
 
+    vol = _clean_text(str(item["volume"])) if item.get("volume") else None
+    iss = _clean_text(str(item["issue"])) if item.get("issue") else None
+    raw_page = item.get("page") or item.get("article-number")
+    pages_str = _clean_text(str(raw_page)) if raw_page else None
+
+    funders_list: list[str] = []
+    raw_funders = item.get("funder")
+    if isinstance(raw_funders, list):
+        for f_obj in raw_funders:
+            if isinstance(f_obj, dict):
+                f_name = _clean_text(f_obj.get("name")) or ""
+                awards_raw = f_obj.get("award")
+                awards: list[str] = []
+                if isinstance(awards_raw, list):
+                    for aw in awards_raw:
+                        aw_clean = _clean_text(str(aw))
+                        if aw_clean and aw_clean not in awards:
+                            awards.append(aw_clean)
+                if f_name and awards:
+                    label = f"{f_name} [{', '.join(awards)}]"
+                else:
+                    label = f_name or ", ".join(awards)
+                if label and label not in funders_list:
+                    funders_list.append(label)
+
     return PaperRecord(
         title=title,
         authors=tuple(authors),
@@ -291,6 +347,10 @@ def _parse_crossref_work(item: dict[str, Any]) -> PaperRecord | None:
         tldr=None,
         source=Provider.CROSSREF.value,
         external_id=doi,
+        volume=vol,
+        issue=iss,
+        pages=pages_str,
+        funders=tuple(funders_list),
     )
 
 
@@ -630,7 +690,13 @@ def _is_structured_identifier(text: str) -> bool:
     return bool(S2_HEX_ID_RE.match(cleaned))
 
 
-def _extract_verification_tokens(citation_text: str) -> tuple[set[str], set[int]]:
+@dataclass(frozen=True)
+class VerificationTokens:
+    words: set[str]
+    years: set[int]
+
+
+def _extract_verification_tokens(citation_text: str) -> VerificationTokens:
     cleaned = DOI_RE.sub(" ", citation_text)
     years: set[int] = {int(m) for m in YEAR_TOKEN_RE.findall(cleaned)}
     words: set[str] = set()
@@ -639,7 +705,7 @@ def _extract_verification_tokens(citation_text: str) -> tuple[set[str], set[int]
         if lower in STOPWORDS or lower.isdigit() or len(lower) < 3:
             continue
         words.add(lower)
-    return words, years
+    return VerificationTokens(words=words, years=years)
 
 
 def _strip_diacritics(s: str) -> str:
@@ -666,9 +732,9 @@ def _generate_umlaut_query(text: str) -> str:
 
 
 def _score_record_against_citation(record: PaperRecord, citation_text: str) -> int:
-    words_and_years = _extract_verification_tokens(citation_text)
-    expected_words = words_and_years[FIRST_INDEX]
-    expected_years = words_and_years[SECOND_INDEX]
+    tokens = _extract_verification_tokens(citation_text)
+    expected_words = tokens.words
+    expected_years = tokens.years
 
     score = 0
     if expected_years and record.year is not None:
@@ -690,9 +756,9 @@ def _score_record_against_citation(record: PaperRecord, citation_text: str) -> i
 
 
 def _record_matches_verification(record: PaperRecord, verify_text: str) -> bool:
-    words_and_years = _extract_verification_tokens(verify_text)
-    expected_words = words_and_years[FIRST_INDEX]
-    expected_years = words_and_years[SECOND_INDEX]
+    tokens = _extract_verification_tokens(verify_text)
+    expected_words = tokens.words
+    expected_years = tokens.years
     if not expected_words and not expected_years:
         return True
 

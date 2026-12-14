@@ -2,18 +2,18 @@
 
 Use these templates when presenting results at each stage of the literature workflow. Adapt section headings to the language of the conversation (Russian or English) while preserving the structural elements and epistemic markers.
 
-## Stage 1: Delegating search in Split Mode (Architect → Executor)
+## Stage 1: Search execution and delegation
 
-When operating as the **Engineer** (direct CLI access), execute `zotero-cli` and `scripts/lit_search.py` directly, read any immediately relevant full texts available in local Zotero, and present Stage 2 (and Stage 3 for locally available papers) directly.
+When direct shell access is available, execute `zotero-cli` and `scripts/lit_search.py` directly, read any immediately relevant full texts available in local Zotero, and present Stage 2 (and Stage 3 for locally available papers) directly.
 
-When operating as the **Architect** (Split Mode without shell access), delegate the search and local Zotero check to the Executor inside your ТЗ block:
+When shell access is unavailable and search must be delegated to a CLI runner, provide the following self-contained command block:
 
 ~~~text
 1. Check the local Zotero library for existing items and indexed full texts:
    powershell -NoProfile -Command "$env:PYTHONIOENCODING='utf-8'; zotero-cli search '<query>'; zotero-cli search --qmode everything '<query>'; zotero-cli search --mode semantic '<query>'"
-2. Run the external federated literature search and citation graph expansion:
-   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py search "<query>" --limit 10 --output <scratch_dir>/search_1.md
-   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <seed_doi> --mode both --limit 10 --output <scratch_dir>/graph_1.md
+2. Run the external federated literature search and citation graph expansion directly in the shell (batching multiple queries/seeds and redirecting stdout via `>` / `>>` without intermediate wrapper scripts):
+   uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py search "<query1>" "<query2>" --limit 10 > <scratch_dir>/lit_dump.md
+   uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <seed_doi_1> <seed_doi_2> --mode both --limit 10 >> <scratch_dir>/lit_dump.md
 3. For top external candidates, check whether they exist in local Zotero (`zotero-cli search "<Author Year>"`) and whether a PDF attachment is present (`zotero-cli get children <ITEM_KEY>`).
 Report the candidate list with DOIs, URLs, Zotero ITEM_KEYs (if present locally), OA PDF links, and abstracts.
 ~~~

@@ -13,7 +13,7 @@ Use these operational playbooks to coordinate `zotero-cli` (local library and PD
    - `lit_search.py search "<topic keywords>" --year-from <current_year - 5> --sort citations --limit 10`
 3. **Graph expansion from seeds:** Pick the 2–3 most relevant DOIs from steps 1–2 and run:
    ~~~bash
-   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <DOI_1> <DOI_2> --mode both --limit 10
+   uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <DOI_1> <DOI_2> --mode both --limit 10
    ~~~
    Papers with `Seed overlap: 2` in `Prior Works` are the core methodological roots; papers with `Seed overlap: 2` in `Derivative Works` are the closest modern follow-ups.
 4. **Triage & local resolution (Stage 2 → Stage 3):** Cross-check top candidates against `zotero-cli search`. Read locally available full texts via `zotero-cli get fulltext` or `zotero-cli read --start-page ...`, and present the triage list requesting user PDFs only for missing external works.
@@ -42,7 +42,8 @@ Use these operational playbooks to coordinate `zotero-cli` (local library and PD
 1. **Local full-text search first:** Run `zotero-cli search --qmode everything "<substance/formula> <parameter>"` to locate exact mentions inside PDFs already stored in Zotero.
 2. **Targeted page reading:** For matching Zotero items, run `zotero-cli outline <ITEM_KEY>` and `zotero-cli read --start-page <N> --end-page <M> <ITEM_KEY>` (or `zotero-cli get fulltext <ITEM_KEY>`) to inspect the exact table, figure caption, or experimental section.
 3. **External verification & forward chasing:** Run `lit_search.py search "<substance> <property>" --limit 10` and `lit_search.py graph <PRIMARY_DOI> --mode derivative --limit 15` (or `zotero-cli related --direction citations <PRIMARY_DOI>`) to check whether subsequent works confirmed, refined, or corrected the reported value.
-4. **Strict Stage 2–3 gate:** Never accept a numerical value from an abstract or secondary citation alone without inspecting the primary full text.
+4. **Machine-readable datasets before PDF extraction:** Before attempting to digitize or parse parameter tables from article PDFs/SI, check `lit_search.py paper <DOI> --datasets`, official author software repositories, Zenodo/DataCite/GitHub, and package distributions for an authoritative machine-readable dataset (`.json`, `.csv`, `.cif`, `.dat`) and record its license. Extract numeric tables from PDFs only when no machine-readable primary release exists.
+5. **Strict Stage 2–3 gate:** Never accept a numerical value from an abstract or secondary citation alone without inspecting the primary full text.
 
 ---
 
@@ -54,7 +55,7 @@ Use these operational playbooks to coordinate `zotero-cli` (local library and PD
 1. **Compare primary experimental conditions in full text:** Read the methods and results sections of both papers (via `zotero-cli read` / `get fulltext` if in Zotero, or from loaded PDFs), comparing sample purity, synthesis route, atmosphere, calibration standard, and measurement protocol.
 2. **Joint derivative intersection:** Run `lit_search.py graph` with both conflicting DOIs as seeds:
    ~~~bash
-   uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <DOI_1> <DOI_2> --mode derivative --limit 20
+   uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph <DOI_1> <DOI_2> --mode derivative --limit 20
    ~~~
 3. **Inspect co-citing papers (`Seed overlap: 2`):** Any paper in `Derivative Works` with `Seed overlap: 2` cites *both* conflicting studies and is the highest-probability source for an explicit analysis of the discrepancy.
 4. **Inspect shared roots (`--mode prior`):** Check whether the two studies relied on different reference assessments or structural models.

@@ -45,6 +45,15 @@ def _format_paper_markdown(
     meta_parts: list[str] = []
     if record.venue:
         meta_parts.append(f"Venue: *{record.venue}*")
+    bib_tokens: list[str] = []
+    if record.volume:
+        bib_tokens.append(f"Vol. {record.volume}")
+    if record.issue:
+        bib_tokens.append(f"No. {record.issue}")
+    if record.pages:
+        bib_tokens.append(f"P. {record.pages}")
+    if bib_tokens:
+        meta_parts.append(", ".join(bib_tokens))
     if record.doi:
         meta_parts.append(f"DOI: `{record.doi}`")
     if record.citation_count is not None:
@@ -72,6 +81,8 @@ def _format_paper_markdown(
     lines.append(f"   - {' | '.join(meta_parts)}")
     if record.authors and not compact:
         lines.append(f"   - **Authors:** {', '.join(record.authors[:8])}")
+    if record.funders and not compact:
+        lines.append(f"   - **Funding / Grants:** {'; '.join(record.funders[:6])}")
     if record.tldr:
         lines.append(f"   - **TLDR (navigational):** {record.tldr}")
     if record.abstract:
@@ -138,6 +149,21 @@ def _render_pdf_extract_markdown(result: PdfExtractResult) -> str:
     if result.cached_pdf_path:
         lines.append(f"- **Cached PDF:** `{result.cached_pdf_path}`")
     lines.append("")
+    if result.term_summaries:
+        lines.append("### Query Term Hit Summary (100% of selected pages scanned)")
+        for item in result.term_summaries:
+            if item.total_hits == 0:
+                lines.append(f"- `{item.term}`: **0 hits**")
+            else:
+                p_str = ", ".join(str(p) for p in item.pages[:15])
+                if len(item.pages) > 15:
+                    p_str = f"{p_str}, ... ({len(item.pages)} pages)"
+                lines.append(
+                    f"- `{item.term}`: **{item.total_hits} hits** (pages: {p_str})"
+                )
+                for sn in item.snippets:
+                    lines.append(f"  - {sn}")
+        lines.append("")
     if not result.extracted_pages:
         lines.append("_No matching text extracted from the specified pages._\n")
         return "\n".join(lines)

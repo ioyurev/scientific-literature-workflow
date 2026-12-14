@@ -7,6 +7,7 @@ import html
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
@@ -28,7 +29,7 @@ CROSSREF_BASE = "https://api.crossref.org"
 ARXIV_BASE = "https://export.arxiv.org/api/query"
 DATACITE_BASE = "https://api.datacite.org"
 OPENAIRE_BASE = "https://api.openaire.eu/graph/v4"
-OPENAIRE_AAI_TOKEN_URL = "https://services.openaire.eu/uoa-user-management/api/users/getAccessToken"
+OPENAIRE_AAI_TOKEN_URL = "https://services.openaire.eu/uoa-user-management/api/users/getAccessToken"  # noqa: S105  # public OAuth token endpoint URL, not a secret
 SCHOLEXPLORER_BASE = "https://api.scholexplorer.openaire.eu/v3"
 OPENCITATIONS_BASE = "https://api.opencitations.net/index/v2"
 WILEY_TDM_BASE = "https://api.wiley.com/onlinelibrary/tdm/v1/articles"
@@ -79,8 +80,8 @@ def _get_cache_root() -> Path:
     custom = os.environ.get("LIT_SEARCH_CACHE_DIR", "").strip()
     if custom:
         return Path(custom)
-    for directory in (Path.cwd(), *Path(__file__).resolve().parents):
-        if (directory / ".git").exists() or (directory / "pyproject.toml").is_file():
+    for directory in Path(__file__).resolve().parents:
+        if (directory / "SKILL.md").is_file():
             return directory / ".lit_search_cache" / "lit_search"
     return Path(tempfile.gettempdir()) / "lit_search_cache"
 
@@ -174,6 +175,10 @@ class PaperRecord:
     structure_ids: tuple[str, ...] = ()
     is_influential_edge: bool = False
     resolution_note: str | None = None
+    volume: str | None = None
+    issue: str | None = None
+    pages: str | None = None
+    funders: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -206,12 +211,45 @@ class PdfPageExtract:
 
 
 @dataclass(frozen=True)
+class PdfTermHitSummary:
+    term: str
+    total_hits: int
+    pages: tuple[int, ...]
+    snippets: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class PdfExtractResult:
     source: str
     total_pages: int
     extracted_pages: tuple[PdfPageExtract, ...]
     truncated: bool
     cached_pdf_path: str | None = None
+    term_summaries: tuple[PdfTermHitSummary, ...] = ()
+
+
+@dataclass(frozen=True)
+class ExternalPdfResolverConfig:
+    """Configuration for an optional external DOI-to-PDF resolver command."""
+
+    cmd: tuple[str, ...]
+    timeout_s: float = 30.0
+
+
+def parse_external_pdf_resolver_cmd(
+    raw_cmd: str,
+    *,
+    timeout_s: float = 30.0,
+) -> ExternalPdfResolverConfig | None:
+    """Parse PDF_RESOLVER_CMD string into a tokenized command configuration."""
+    cleaned_raw = raw_cmd.strip()
+    if not cleaned_raw:
+        return None
+    tokens = shlex.split(cleaned_raw, posix=(os.name != "nt"))
+    cleaned_tokens = tuple(tok.strip("\"'") for tok in tokens if tok.strip("\"'"))
+    if not cleaned_tokens:
+        return None
+    return ExternalPdfResolverConfig(cmd=cleaned_tokens, timeout_s=timeout_s)
 
 
 def _log_warn(message: str) -> None:
@@ -223,7 +261,7 @@ def _clean_text(raw: str | None) -> str | None:
         return None
     unescaped = html.unescape(XML_TAG_RE.sub(" ", raw))
     cleaned = WHITESPACE_RE.sub(" ", unescaped).strip()
-    return cleaned if cleaned else None
+    return cleaned or None
 
 
 def _normalize_doi(raw: str | None) -> str | None:
@@ -425,6 +463,11 @@ def _merge_records(primary: PaperRecord, secondary: PaperRecord) -> PaperRecord:
         if sid and sid not in struct_ids:
             struct_ids.append(sid)
 
+    merged_funders: list[str] = []
+    for f_item in (*primary.funders, *secondary.funders):
+        if f_item and f_item not in merged_funders:
+            merged_funders.append(f_item)
+
     authors = (
         primary.authors
         if len(primary.authors) >= len(secondary.authors)
@@ -456,6 +499,10 @@ def _merge_records(primary: PaperRecord, secondary: PaperRecord) -> PaperRecord:
         structure_ids=tuple(struct_ids),
         is_influential_edge=primary.is_influential_edge or secondary.is_influential_edge,
         resolution_note=primary.resolution_note or secondary.resolution_note,
+        volume=primary.volume or secondary.volume,
+        issue=primary.issue or secondary.issue,
+        pages=primary.pages or secondary.pages,
+        funders=tuple(merged_funders),
     )
 
 

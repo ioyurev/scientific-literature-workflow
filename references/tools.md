@@ -42,6 +42,8 @@ zotero-cli search --mode tag "calphad"
 | `--all-libraries` | flag | Search across all accessible local Zotero libraries |
 | `--json` | flag | Emit structured JSON envelope on `stdout` instead of Markdown |
 
+> **Gotcha (`zotero-cli search --json` envelope):** The JSON envelope has the shape `{"ok": true, "command": "search", "schema": 1, "data": {"query": "...", "mode": "items", "count": N, "items": [...]}}`. The matched records list lives at `payload["data"]["items"]` (not top-level `data`). Always verify parsing with a positive control query when wrapping `zotero-cli search --json`.
+
 ### 1.3 Inspecting items and reading full-text PDFs (Stage 2 & Stage 3)
 
 Once a parent `ITEM_KEY` is found via `zotero-cli search`:
@@ -61,7 +63,9 @@ zotero-cli outline <ITEM_KEY>
 # 4. Read specific page ranges from the PDF (defaults to single page if --end-page omitted)
 zotero-cli read --start-page 1 --end-page 4 <ITEM_KEY>
 
-# 5. Extract complete indexed full text of the item/attachment
+# 5. Extract indexed full text of the item/attachment
+# Note: long PDFs are truncated to the first 10 pages by default ("pages 1-10 of N — TRUNCATED");
+# use `zotero-cli read --start-page ... --end-page ...` for pages beyond page 10.
 zotero-cli get fulltext <ATTACHMENT_OR_ITEM_KEY>
 
 # 6. Inspect user highlights/annotations and synthesize notes
@@ -82,7 +86,7 @@ zotero-cli related --direction both --limit 15 <DOI_OR_ARXIV_OR_ITEM_KEY>
 Invoke from the repository root via `uv run`:
 
 ~~~bash
-uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py <subcommand> [options]
+uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py <subcommand> [options]
 ~~~
 
 ### 2.1 `search` — federated keyword search
@@ -90,7 +94,7 @@ uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.p
 Queries OpenAlex, Semantic Scholar, Crossref, and arXiv simultaneously, reconstructs abstracts, deduplicates by DOI/title, and outputs Markdown or JSON:
 
 ~~~bash
-uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py search "samarium sulfide phase diagram" \
+uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py search "samarium sulfide phase diagram" \
   --source all \
   --limit 15 \
   --year-from 2000 \
@@ -113,26 +117,26 @@ uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.p
 | `--compact` | flag | Omit full abstracts to keep multi-query sweeps compact |
 | `--format` | `markdown` (default), `json` | Output format (`stdout` or file) |
 | `--output` | path (optional) | Save output to a file (e.g., in a scratch directory) instead of `stdout` |
-| `--no-cache` | flag | Bypass the local disk cache in `.lit_search_cache/lit_search/` (supported on all subcommands) |
+| `--no-cache` | flag | Bypass the skill-local disk cache in `.agents/skills/scientific-literature-workflow/.lit_search_cache/lit_search/` (supported on all subcommands) |
 | `--timeout` | float (default: `20.0`) | HTTP request timeout in seconds |
 
 ### 2.2 `paper` — identifier lookup, citation resolution, and DOI typo verification
 
 ~~~bash
 # Direct lookup by DOI, arXiv ID, or OpenAlex ID
-uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
   10.3934/matersci.2015.2.97 arXiv:2301.00001
 
 # Verify a suspect DOI against expected citation tokens (auto-resolves true DOI on mismatch)
-uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
   10.1515/znb-2018-0196 --verify "Hammer Hoppe 2019 Z. Naturforsch. B 74 59"
 
 # Resolve a free-text bibliographic reference without a known DOI
-uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
   "Hammer Hoppe 2019 Z. Naturforsch. B 74 59"
 
 # Fetch an article card together with all linked crystal structures (CCDC/CSD) and datasets (Zenodo/Dryad) via DataCite
-uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
+uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper \
   10.1515/znb-2018-0170 --datasets
 ~~~
 
@@ -143,7 +147,7 @@ uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.p
 Builds backward (`prior`) and forward (`derivative`) citation graphs around 1 to 5 seed papers (by DOI or ID):
 
 ~~~bash
-uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph \
+uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py graph \
   10.3934/matersci.2015.2.97 \
   --mode both \
   --limit 15
@@ -159,9 +163,9 @@ uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.p
 
 | Provider | Key strengths | Metadata contributed |
 |----------|---------------|----------------------|
-| `openalex` | Broadest multidisciplinary coverage, high rate limit without API key, complete reference lists | Reconstructed full abstracts (`abstract_inverted_index`), Open Access PDF URLs, citation counts, batch `Prior` and `Derivative` works |
+| `openalex` | Broadest multidisciplinary coverage, high rate limit without API key, complete reference lists | Reconstructed full abstracts (`abstract_inverted_index`), bibliographic `Vol.`/`No.`/`P.` (`biblio`), `Funding / Grants` (`grants`), Open Access PDF URLs, citation counts, batch `Prior` and `Derivative` works |
 | `s2` (Semantic Scholar) | AI-curated citation semantics and natural/materials/computer science depth | `tldr` summaries, `influentialCitationCount`, edge-level `isInfluential` flag, and citation `intents` (`methodology`, `result`, `background`) |
-| `crossref` | Authoritative publisher registry for journal articles, monographs, and proceedings | Canonical DOIs, exact publication dates, journal/container titles, publisher JATS abstracts |
+| `crossref` | Authoritative publisher registry for journal articles, monographs, and proceedings | Canonical DOIs, exact publication dates, journal/container titles, bibliographic `Vol.`/`No.`/`P.` (`volume`, `issue`, `page`/`article-number`), `Funding / Grants` (`funder`/`award`), publisher JATS abstracts |
 | `arxiv` | Immediate access to preprints and direct full-text PDFs | Preprint abstracts, versioned `arXiv` IDs, direct `https://arxiv.org/pdf/...` links, journal cross-references |
 | `datacite` | Primary research data registry (CCDC/CSD crystal structures, Zenodo, Figshare, Dryad) | Resolves dataset DOIs (`10.5517/...`, `10.5281/zenodo...`), extracts deterministic `CCDC`/`CSD` IDs, and finds datasets linked to article DOIs (`--datasets`) |
 | `opencitations` (fallback) | OpenCitations Index v2 (`api.opencitations.net/index/v2`) | Automatic edge fallback in `graph` when both OpenAlex and Semantic Scholar return zero links for a seed DOI |
@@ -171,8 +175,10 @@ uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.p
 For papers already in local Zotero, always use `zotero-cli outline` and `zotero-cli read`. For external papers (by direct PDF URL or by DOI), invoke `pdf-text` via `uv run --script`:
 
 - **Wiley TDM API support:** If `WILEY_TDM_TOKEN` (or `WILEY_TDM_CLIENT_TOKEN`) is defined in `.env` or the environment, `pdf-text` automatically downloads full-text PDFs for Wiley DOIs (`10.1002/...`, `10.1111/...`) via `https://api.wiley.com/onlinelibrary/tdm/v1/articles/...`.
-- **OpenAlex repository mirror fallback:** For any DOI, if the publisher URL is blocked or unavailable, `pdf-text` checks all repository PDF mirrors listed in OpenAlex `locations`.
-- **Persistent two-tier cache (`.lit_search_cache/lit_search/`):** Downloaded `.pdf` files and extracted page arrays (`.pages.json`) are cached on disk under `.lit_search_cache/lit_search/pdf/`. Subsequent calls with different `--pages` or `--query` arguments read directly from `.pages.json` in milliseconds without network calls or re-running `pypdf`. Successful API responses are cached in `.lit_search_cache/lit_search/http/` for 7 days (use `--no-cache` to bypass).
+- **OpenAlex repository mirror fallback:** For any DOI, if the publisher URL is blocked or unavailable, `pdf-text` checks all repository PDF mirrors listed in OpenAlex `locations` and OpenAIRE green OA repositories.
+- **Optional external DOI resolver fallback (`PDF_RESOLVER_CMD`):** If `PDF_RESOLVER_CMD` is set in `.env` or the environment and Open Access mirrors yield no PDF for a DOI, `pdf-text` invokes `<cmd> <doi>` as a last fallback and caches any valid `%PDF-` stream written to `stdout` (without forwarding child `stderr` text).
+- **Persistent two-tier skill cache (`.agents/skills/scientific-literature-workflow/.lit_search_cache/lit_search/`):** Regardless of working directory (overridable via `LIT_SEARCH_CACHE_DIR`), downloaded `.pdf` files and extracted page arrays (`.pages.json`) are cached on disk under `pdf/`, HTTP API responses are cached under `http/` for 7 days, and OpenAIRE session tokens are stored in `openaire_session.json` (use `--no-cache` to bypass HTTP and PDF caches). Subsequent `pdf-text` calls with different `--pages` or `--query` arguments read directly from `.pages.json` in milliseconds without network calls or re-running `pypdf`.
+- **100% page-level term hit summary (`--query`):** When `--query "term1,term2"` is passed, `pdf-text` scans all selected pages before applying the `--max-chars` page-body truncation and prepends a `### Query Term Hit Summary (100% of selected pages scanned)` section reporting exact hit counts (`0 hits` or `N hits`), matching page numbers, and up to 4 contextual snippets per term.
 
 ~~~bash
 uv run --script .agents/skills/scientific-literature-workflow/scripts/lit_search.py pdf-text \

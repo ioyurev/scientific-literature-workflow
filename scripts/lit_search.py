@@ -13,6 +13,7 @@ requiring proprietary SaaS interfaces or interactive browser workflows.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import sys
@@ -28,7 +29,9 @@ from _lib.models import (
     Provider,
     SearchParams,
     SortBy,
+    _get_env_secret,
     _parse_csv_terms,
+    parse_external_pdf_resolver_cmd,
     set_bypass_cache,
 )
 from _lib.pdf_reader import run_pdf_text
@@ -251,10 +254,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
-        try:
+        with contextlib.suppress(AttributeError, io.UnsupportedOperation):
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-        except (AttributeError, io.UnsupportedOperation):
-            pass
 
     parser = _build_parser()
     args = parser.parse_args()
@@ -314,12 +315,17 @@ def main() -> None:
         return
 
     if args.subcommand == "pdf-text":
+        resolver_config = parse_external_pdf_resolver_cmd(
+            _get_env_secret("PDF_RESOLVER_CMD"),
+            timeout_s=args.timeout,
+        )
         pdf_result = run_pdf_text(
             source=args.source,
             pages_spec=args.pages,
             query_terms=_parse_csv_terms(args.query),
             max_chars=args.max_chars,
             timeout=args.timeout,
+            external_resolver_config=resolver_config,
         )
         if args.output_format is OutputFormat.JSON:
             rendered = json.dumps(asdict(pdf_result), ensure_ascii=False, indent=2)

@@ -1,6 +1,21 @@
 ---
 name: scientific-literature-workflow
 description: Structured protocol and CLI workflow for scientific literature search, citation graph expansion, source triage, and full-text analysis using local Zotero (zotero-cli) and external scholarly APIs (scripts/lit_search.py across OpenAlex, Semantic Scholar, Crossref, arXiv, and DataCite). Use this skill whenever a task requires finding, verifying, or reviewing published research, checking whether a topic or system has been studied, chasing citations (prior and derivative works), locating linked crystal structures or datasets, or reading and analyzing scientific papers. Trigger even when the user says only find papers on X, has anyone studied Y, check what this article says, or expand references from this DOI. Not for formatting an existing BibTeX file, validating DOIs already in a manuscript bibliography, or prose style editing without literature analysis.
+metadata:
+  context-categories: |
+    Код:
+      description: "CLI-скрипт lit_search.py и клиенты OpenAlex/S2/Crossref/arXiv/DataCite/OpenAIRE (scripts/)"
+      patterns:
+        - scripts/**
+    Тесты:
+      description: "Unit-тесты CLI-клиентов и кэша скилла scientific-literature-workflow (tests/)"
+      patterns:
+        - tests/**
+    Конфиги и метаданные:
+      description: "Конфигурация Git-атрибутов и игнорирования скилла scientific-literature-workflow"
+      patterns:
+        - .gitignore
+        - .gitattributes
 ---
 
 # Scientific Literature Workflow
@@ -17,12 +32,12 @@ This skill enforces a strict epistemic boundary: **search results and abstracts 
 
 Load reference files on demand (do not load all of them upfront). All relative paths in this skill resolve against `.agents/skills/scientific-literature-workflow/`.
 
-## Execution modes by agent role
+## Execution rules
 
 Never ask the user to manually run keyword searches or build citation graphs in a browser. All discovery, local library lookup, and full-text reading from Zotero are executed via CLI tools:
 
-- **Direct CLI role (Engineer or Executor):** Run `zotero-cli` and `uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py ...` directly in the shell. Check which candidate papers already have full texts in local Zotero, read those full texts via `zotero-cli`, and request user PDF uploads only for missing paywalled papers.
-- **Architect role (Split Mode without shell access):** Formulate a task (ТЗ) instructing the Executor to run `zotero-cli` and `scripts/lit_search.py` (using `--output` to a scratch file for large runs), check local Zotero availability of candidates, and return either the Stage 2 triage data or Stage 3 full-text extracts.
+- **Shell-enabled environment:** Run `zotero-cli` and `uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py ...` directly in the shell, verify which candidates already have full texts in local Zotero, read those full texts via `zotero-cli`, and request user PDF uploads only for missing paywalled papers.
+- **Read-only or delegated environment (no direct shell access):** Delegate the exact CLI commands directly in the shell (`zotero-cli` and `scripts/lit_search.py`, batching multiple queries/DOIs in a single CLI invocation and redirecting `stdout` via `>` / `>>` to a dump file in the session temporary directory, without creating wrapper scripts that spawn `lit_search.py` via `subprocess`) so the executing runner checks local Zotero availability and returns Stage 2 triage records or Stage 3 full-text extracts.
 
 ## Available CLI tools
 
@@ -43,13 +58,13 @@ Used for searching the user's curated local library and reading attached PDFs/fu
 
 ### 2. External federated search and multi-seed graph CLI (`scripts/lit_search.py`)
 
-Run via `uv run python .agents/skills/scientific-literature-workflow/scripts/lit_search.py <subcommand>` (use `uv run --script ...` for `pdf-text`):
+Run via `uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py <subcommand>` (use `uv run --script ...` for `pdf-text`):
 - `search "<query1>" ["<query2>" ...]` — single or multi-query federated search across OpenAlex, Semantic Scholar, Crossref, arXiv, and OpenAIRE Graph v4 (`--source openaire`, or included in `all` when `OPENAIRE_REFRESH_TOKEN` / `OPENAIRE_API_TOKEN` is configured; plus `--source datacite` for research datasets and CCDC/CSD crystal structures) with `query_overlap` ranking, term filtering (`--require-terms`, `--exclude-terms`, `--author`), and `--compact` mode.
 - `paper <ID_OR_CITATION>... [--verify "<expected author/year>"] [--datasets]` — fetch metadata by ID/DOI (including Green OA repository PDF links via OpenAIRE), resolve free-text bibliographic citations, detect DOI typos/collisions, and retrieve linked datasets, software repositories, and CCDC/CSD crystal structures via DataCite and ScholeXplorer v3 (`--datasets`).
 - `graph <SEED_DOI_OR_ID>... --mode {prior,derivative,both}` — build co-citation and bibliographic coupling graphs from 1–5 seed papers (OpenAlex + Semantic Scholar with OpenCitations Index v2 fallback), ranking foundational **Prior Works** and recent **Derivative Works** by `seed_overlap` and citation impact.
-- `pdf-text <PDF_URL_OR_DOI_OR_PATH> [--pages 1-5] [--query "term"]` — extract page-level text from external Open Access or Wiley TDM PDFs (with automatic `.env` lookup for `WILEY_TDM_TOKEN`, OpenAlex repository mirror fallback by DOI, and persistent page caching in `.lit_search_cache/lit_search/`).
+- `pdf-text <PDF_URL_OR_DOI_OR_PATH> [--pages 1-5] [--query "term"]` — extract page-level text from external Open Access, Wiley TDM, or optional external-resolver PDFs (with automatic `.env` lookup for `WILEY_TDM_TOKEN` and `PDF_RESOLVER_CMD`, OpenAlex/OpenAIRE mirror fallback by DOI, and persistent page caching).
 
-All `lit_search.py` commands cache API responses and extracted PDF pages in `.lit_search_cache/lit_search/` (pass `--no-cache` to force refresh). See `references/tools.md` for complete CLI flags and filtering rules.
+All `lit_search.py` commands cache API responses, extracted PDF pages, and OpenAIRE session tokens inside the skill directory (`.agents/skills/scientific-literature-workflow/.lit_search_cache/lit_search/`, overridable via `LIT_SEARCH_CACHE_DIR`; pass `--no-cache` to force refresh). See `references/tools.md` for complete CLI flags and filtering rules.
 
 ## Epistemic hierarchy of sources
 

@@ -509,9 +509,11 @@ def lookup_scholexplorer_links(
         publisher_obj = target.get("Publisher")
         if isinstance(publisher_obj, list):
             names = [
-                _clean_text(p.get("name"))
+                cleaned_name
                 for p in publisher_obj
-                if isinstance(p, dict) and _clean_text(p.get("name"))
+                if isinstance(p, dict)
+                for cleaned_name in (_clean_text(p.get("name")),)
+                if cleaned_name is not None
             ]
             pub_name = "; ".join(names) if names else None
         elif isinstance(publisher_obj, dict):
@@ -548,8 +550,10 @@ def lookup_scholexplorer_links(
             sub = _clean_text(rel_type.get("SubType"))
             if name and sub:
                 rel_label = f"{name} / {sub}"
-            elif name or sub:
-                rel_label = name or sub
+            elif name:
+                rel_label = name
+            elif sub:
+                rel_label = sub
 
         struct_ids = _extract_structure_ids_from_text(title, pub_name, ext_id)
 

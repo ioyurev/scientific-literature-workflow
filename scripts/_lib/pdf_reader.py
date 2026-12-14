@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import re
+import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
@@ -18,8 +19,10 @@ from _lib.models import (
     WHITESPACE_RE,
     WILEY_DOI_PREFIXES,
     WILEY_TDM_BASE,
+    ExternalPdfResolverConfig,
     PdfExtractResult,
     PdfPageExtract,
+    PdfTermHitSummary,
     _clean_text,
     _get_cache_root,
     _http_get_bytes,
@@ -85,7 +88,34 @@ def _fetch_wiley_tdm_pdf(source_or_doi: str, timeout: float) -> bytes | None:
     return None
 
 
-def _fetch_oa_pdf_bytes_for_doi(source_or_doi: str, timeout: float) -> bytes | None:
+def _invoke_external_pdf_resolver(
+    doi: str,
+    config: ExternalPdfResolverConfig,
+) -> bytes | None:
+    try:
+        proc = subprocess.run(
+            [*config.cmd, doi],
+            capture_output=True,
+            timeout=config.timeout_s,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        _log_warn(f"External PDF resolver failed for DOI '{doi}' ({type(exc).__name__}).")
+        return None
+    if proc.returncode == 0 and proc.stdout.startswith(b"%PDF-"):
+        return proc.stdout
+    _log_warn(
+        f"External PDF resolver could not retrieve DOI '{doi}' (exit={proc.returncode})."
+    )
+    return None
+
+
+def _fetch_oa_pdf_bytes_for_doi(
+    source_or_doi: str,
+    timeout: float,
+    *,
+    external_resolver_config: ExternalPdfResolverConfig | None = None,
+) -> bytes | None:
     wiley_bytes = _fetch_wiley_tdm_pdf(source_or_doi, timeout)
     if wiley_bytes is not None:
         return wiley_bytes
@@ -144,6 +174,11 @@ def _fetch_oa_pdf_bytes_for_doi(source_or_doi: str, timeout: float) -> bytes | N
         if raw_green is not None and raw_green.startswith(b"%PDF-"):
             return raw_green
 
+    if external_resolver_config is not None:
+        ext_bytes = _invoke_external_pdf_resolver(doi, external_resolver_config)
+        if ext_bytes is not None:
+            return ext_bytes
+
     return None
 
 
@@ -188,7 +223,7 @@ def _load_cached_pages(pages_cache_path: Path) -> list[PdfPageExtract] | None:
             p_txt = item.get("text")
             if isinstance(p_num, int) and isinstance(p_txt, str):
                 pages.append(PdfPageExtract(page_number=p_num, text=p_txt))
-    return pages if pages else None
+    return pages or None
 
 
 def _save_cached_pages(
@@ -223,6 +258,7 @@ def run_pdf_text(
     query_terms: tuple[str, ...],
     max_chars: int,
     timeout: float,
+    external_resolver_config: ExternalPdfResolverConfig | None = None,
 ) -> PdfExtractResult:
     cleaned_source = source.strip()
     cache_dir = _get_cache_root() / "pdf"
@@ -255,7 +291,11 @@ def run_pdf_text(
             if not cleaned_source.startswith(("https://", "http://")) and _normalize_doi(
                 cleaned_source
             ):
-                raw_bytes = _fetch_oa_pdf_bytes_for_doi(cleaned_source, timeout)
+                raw_bytes = _fetch_oa_pdf_bytes_for_doi(
+                    cleaned_source,
+                    timeout,
+                    external_resolver_config=external_resolver_config,
+                )
                 if raw_bytes is None:
                     _log_warn(
                         f"No accessible Open Access PDF mirror found for DOI '{cleaned_source}'."
@@ -271,7 +311,11 @@ def run_pdf_text(
                         extra_headers={"Accept": "application/pdf,*/*"},
                     )
                 if raw_bytes is None or not raw_bytes.startswith(b"%PDF-"):
-                    raw_bytes = _fetch_oa_pdf_bytes_for_doi(cleaned_source, timeout)
+                    raw_bytes = _fetch_oa_pdf_bytes_for_doi(
+                        cleaned_source,
+                        timeout,
+                        external_resolver_config=external_resolver_config,
+                    )
                 if raw_bytes is None or not raw_bytes.startswith(b"%PDF-"):
                     _log_warn(
                         f"Source '{source}' did not return a valid PDF stream "
@@ -293,7 +337,7 @@ def run_pdf_text(
                     pass
 
         try:
-            import pypdf  # type: ignore[import-not-found]
+            import pypdf
         except ImportError:
             _log_warn(
                 "pypdf is required for 'pdf-text'. Invoke via: "
@@ -311,6 +355,11 @@ def run_pdf_text(
 
     total_pages = len(all_pages)
     selected_set = set(_parse_page_spec(pages_spec, total_pages))
+    summaries = (
+        _summarize_pdf_term_hits(all_pages, selected_set, query_terms)
+        if query_terms
+        else ()
+    )
 
     extracted: list[PdfPageExtract] = []
     accumulated_chars = 0
@@ -345,4 +394,46 @@ def run_pdf_text(
         extracted_pages=tuple(extracted),
         truncated=truncated,
         cached_pdf_path=resolved_pdf_path,
+        term_summaries=summaries,
     )
+
+
+def _summarize_pdf_term_hits(
+    all_pages: list[PdfPageExtract],
+    selected_set: set[int],
+    query_terms: tuple[str, ...],
+) -> tuple[PdfTermHitSummary, ...]:
+    out: list[PdfTermHitSummary] = []
+    for term in query_terms:
+        cleaned = term.strip()
+        if not cleaned:
+            continue
+        pat = re.compile(re.escape(cleaned), re.IGNORECASE)
+        hit_pages: list[int] = []
+        snippets: list[str] = []
+        total_hits = 0
+        for page_item in all_pages:
+            if page_item.page_number not in selected_set or not page_item.text:
+                continue
+            if not _term_matches_text(cleaned, page_item.text):
+                continue
+            matches = list(pat.finditer(page_item.text))
+            page_count = len(matches) if matches else 1
+            total_hits += page_count
+            hit_pages.append(page_item.page_number)
+            for m in matches:
+                if len(snippets) >= 4:
+                    break
+                start = max(0, m.start() - 100)
+                end = min(len(page_item.text), m.end() + 140)
+                ctx = WHITESPACE_RE.sub(" ", page_item.text[start:end]).strip()
+                snippets.append(f"[p.{page_item.page_number}] {ctx}")
+        out.append(
+            PdfTermHitSummary(
+                term=cleaned,
+                total_hits=total_hits,
+                pages=tuple(hit_pages),
+                snippets=tuple(snippets),
+            )
+        )
+    return tuple(out)
