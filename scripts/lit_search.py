@@ -22,6 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _lib.citation_resolver import run_paper_lookup
+from _lib.graph import run_graph
 from _lib.models import (
     DEFAULT_MAX_PDF_CHARS,
     GraphMode,
@@ -35,7 +37,7 @@ from _lib.models import (
     set_bypass_cache,
 )
 from _lib.pdf_reader import run_pdf_text
-from _lib.providers import run_graph, run_paper_lookup, run_search
+from _lib.providers import run_search
 from _lib.render import (
     _emit_output,
     _render_graph_markdown,
@@ -248,6 +250,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bypass local disk cache in .lit_search_cache/lit_search/.",
     )
     pdf_p.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds.")
+    pdf_p.add_argument(
+        "--interactive-resolver",
+        action="store_true",
+        help="Allow interactive browser CDP verification in external PDF resolver instead of fast fail.",
+    )
 
     return parser
 
@@ -318,6 +325,7 @@ def main() -> None:
         resolver_config = parse_external_pdf_resolver_cmd(
             _get_env_secret("PDF_RESOLVER_CMD"),
             timeout_s=args.timeout,
+            interactive=bool(args.interactive_resolver),
         )
         pdf_result = run_pdf_text(
             source=args.source,

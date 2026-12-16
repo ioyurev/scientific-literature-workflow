@@ -26,17 +26,11 @@ def test_cache_root_ignores_cwd_with_git_and_pyproject(
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("LIT_SEARCH_CACHE_DIR", raising=False)
 
-    expected = (
-        Path(__file__).resolve().parent.parent
-        / ".lit_search_cache"
-        / "lit_search"
-    )
+    expected = Path(__file__).resolve().parent.parent / ".lit_search_cache" / "lit_search"
     assert models_mod._get_cache_root() == expected
 
 
-def test_cache_root_respects_env_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cache_root_respects_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     custom_dir = tmp_path / "custom_cache"
     monkeypatch.setenv("LIT_SEARCH_CACHE_DIR", str(custom_dir))
 
@@ -60,7 +54,7 @@ def test_cache_root_falls_back_to_tempdir_without_skill_marker(
 
 def test_crossref_and_openalex_extract_biblio_and_funders_and_render() -> None:
     from _lib.models import _merge_records
-    from _lib.providers import _parse_crossref_work, _parse_openalex_work
+    from _lib.parsers import _parse_crossref_work, _parse_openalex_work
     from _lib.render import _format_paper_markdown
 
     cr_item = {
@@ -104,9 +98,7 @@ def test_crossref_and_openalex_extract_biblio_and_funders_and_render() -> None:
     assert cr_rec.volume == "39"
     assert cr_rec.issue == "12"
     assert cr_rec.pages == "1512-1519"
-    assert cr_rec.funders == (
-        "Ministry of Science and Higher Education [FEWZ-2024-0052]",
-    )
+    assert cr_rec.funders == ("Ministry of Science and Higher Education [FEWZ-2024-0052]",)
     assert oa_rec.pages == "1512-1519"
     assert oa_rec.funders == ("Russian Science Foundation [25-79-10050]",)
 
@@ -129,9 +121,7 @@ def test_pdf_term_hit_summary_scans_all_pages_beyond_truncation() -> None:
         PdfPageExtract(page_number=2, text="Experimental section without target numbers"),
         PdfPageExtract(page_number=5, text="Maximum sensitivity 0.0087 K-1 at 588 K was found."),
     ]
-    summaries = _summarize_pdf_term_hits(
-        pages, {1, 2, 5}, ("FIR", "588 K", "nonexistent_token")
-    )
+    summaries = _summarize_pdf_term_hits(pages, {1, 2, 5}, ("FIR", "588 K", "nonexistent_token"))
     assert len(summaries) == 3
 
     by_term = {s.term: s for s in summaries}

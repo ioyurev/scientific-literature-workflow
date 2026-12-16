@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import http.client
 import json
 import os
 import re
+import ssl
 import tempfile
 import time
 import urllib.error
@@ -17,6 +20,7 @@ from typing import Any
 from .models import (
     OPENAIRE_AAI_TOKEN_URL,
     OPENAIRE_BASE,
+    OPENAIRE_OIDC_TOKEN_URL,
     SCHOLEXPLORER_BASE,
     PaperRecord,
     Provider,
@@ -28,6 +32,7 @@ from .models import (
     _http_get_bytes,
     _log_warn,
     _normalize_doi,
+    urlopen_read_with_retry,
 )
 
 OPENAIRE_TIMEOUT = 35.0
@@ -36,6 +41,14 @@ OPENAIRE_DEFAULT_EXPIRES_IN = 3600
 OPENAIRE_SESSION_FILENAME = "openaire_session.json"
 USER_AGENT = "ScientificLiteratureWorkflow/1.1 (mailto:research-agent@example.org)"
 CCDC_NUMBER_RE = re.compile(r"\b(?:CCDC|CSD)\s*[-:]?\s*(\d{5,8})\b", re.IGNORECASE)
+_AAI_REFRESH_FAILED_IN_PROCESS = False
+_OIDC_CLIENT_FAILED_IN_PROCESS = False
+
+
+def reset_openaire_runtime_state() -> None:
+    global _AAI_REFRESH_FAILED_IN_PROCESS, _OIDC_CLIENT_FAILED_IN_PROCESS
+    _AAI_REFRESH_FAILED_IN_PROCESS = False
+    _OIDC_CLIENT_FAILED_IN_PROCESS = False
 
 
 @dataclass(frozen=True)
@@ -89,7 +102,7 @@ def _save_session_cache(access_token: str, expires_in: int) -> None:
             tf.flush()
             os.fsync(tf.fileno())
             tmp_name = tf.name
-        os.replace(tmp_name, path)
+        Path(tmp_name).replace(path)
     except OSError as err:
         _log_warn(f"Failed to atomically persist OpenAIRE session cache: {err}")
 
@@ -103,14 +116,58 @@ def _clear_session_cache() -> None:
         pass
 
 
+def _exchange_oidc_client_credentials(client_id: str, client_secret: str) -> str | None:
+    global _OIDC_CLIENT_FAILED_IN_PROCESS
+    if _OIDC_CLIENT_FAILED_IN_PROCESS:
+        return None
+    basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode("ascii")
+    body = urllib.parse.urlencode({"grant_type": "client_credentials"}).encode("ascii")
+    req = urllib.request.Request(
+        url=OPENAIRE_OIDC_TOKEN_URL,
+        data=body,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Authorization": f"Basic {basic}",
+        },
+        method="POST",
+    )
+    try:
+        raw_bytes = urlopen_read_with_retry(req, timeout=15.0, max_attempts=2)
+        data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+        if isinstance(data, dict):
+            acc_tok = data.get("access_token")
+            if isinstance(acc_tok, str) and acc_tok.strip():
+                exp_in = int(data.get("expires_in", OPENAIRE_DEFAULT_EXPIRES_IN))
+                _save_session_cache(acc_tok.strip(), exp_in)
+                return acc_tok.strip()
+    except urllib.error.HTTPError as err:
+        if err.code in (400, 401, 403):
+            _OIDC_CLIENT_FAILED_IN_PROCESS = True
+        _log_warn(f"Failed to obtain OpenAIRE OIDC client token: HTTP {err.code}")
+    except (
+        urllib.error.URLError,
+        ssl.SSLError,
+        TimeoutError,
+        http.client.HTTPException,
+        OSError,
+        json.JSONDecodeError,
+    ) as err:
+        _log_warn(f"Failed to obtain OpenAIRE OIDC client token: {err}")
+    return None
+
+
 def get_openaire_access_token(*, force_refresh: bool = False) -> str | None:
     """Obtain active OpenAIRE access token according to credential hierarchy.
 
     1. Checks cached openaire_session.json (if valid and not force_refresh).
-    2. Uses OPENAIRE_REFRESH_TOKEN to fetch fresh access_token via AAI endpoint.
-    3. Falls back to static OPENAIRE_API_TOKEN.
-    4. Returns None if unconfigured.
+    2. Uses OIDC client_credentials (OPENAIRE_CLIENT_ID + OPENAIRE_CLIENT_SECRET).
+    3. Uses OPENAIRE_REFRESH_TOKEN to fetch fresh access_token via AAI endpoint.
+    4. Falls back to static OPENAIRE_API_TOKEN.
+    5. Returns None if unconfigured or expired (Graph v4 works unauthenticated at 60 req/h).
     """
+    global _AAI_REFRESH_FAILED_IN_PROCESS
     if not force_refresh:
         cached = _load_session_cache()
         if (
@@ -120,8 +177,15 @@ def get_openaire_access_token(*, force_refresh: bool = False) -> str | None:
         ):
             return cached.access_token
 
+    client_id = _get_env_secret("OPENAIRE_CLIENT_ID")
+    client_secret = _get_env_secret("OPENAIRE_CLIENT_SECRET")
+    if client_id and client_secret:
+        oidc_tok = _exchange_oidc_client_credentials(client_id, client_secret)
+        if oidc_tok:
+            return oidc_tok
+
     refresh_token = _get_env_secret("OPENAIRE_REFRESH_TOKEN")
-    if refresh_token:
+    if refresh_token and not _AAI_REFRESH_FAILED_IN_PROCESS:
         encoded_rf = urllib.parse.quote(refresh_token)
         url = f"{OPENAIRE_AAI_TOKEN_URL}?refreshToken={encoded_rf}"
         req = urllib.request.Request(
@@ -130,19 +194,30 @@ def get_openaire_access_token(*, force_refresh: bool = False) -> str | None:
             method="GET",
         )
         try:
-            with urllib.request.urlopen(req, timeout=15.0) as resp:
-                raw_bytes = resp.read()
-                data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
-                if isinstance(data, dict):
-                    acc_tok = data.get("access_token")
-                    if isinstance(acc_tok, str) and acc_tok.strip():
-                        exp_in = int(data.get("expires_in", OPENAIRE_DEFAULT_EXPIRES_IN))
-                        _save_session_cache(acc_tok.strip(), exp_in)
-                        return acc_tok.strip()
+            raw_bytes = urlopen_read_with_retry(req, timeout=15.0, max_attempts=2)
+            data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+            if isinstance(data, dict):
+                acc_tok = data.get("access_token")
+                if isinstance(acc_tok, str) and acc_tok.strip():
+                    exp_in = int(data.get("expires_in", OPENAIRE_DEFAULT_EXPIRES_IN))
+                    _save_session_cache(acc_tok.strip(), exp_in)
+                    return acc_tok.strip()
+        except urllib.error.HTTPError as err:
+            if err.code in (400, 401, 403):
+                _AAI_REFRESH_FAILED_IN_PROCESS = True
+                _clear_session_cache()
+                _log_warn(
+                    f"OpenAIRE refresh token rejected (HTTP {err.code}). "
+                    "Using unauthenticated OpenAIRE Graph v4 (60 req/h) for this run; "
+                    "configure OPENAIRE_CLIENT_ID/SECRET or renew OPENAIRE_REFRESH_TOKEN."
+                )
+            else:
+                _log_warn(f"Failed to refresh OpenAIRE access token via AAI: {err}")
         except (
-            urllib.error.HTTPError,
             urllib.error.URLError,
+            ssl.SSLError,
             TimeoutError,
+            http.client.HTTPException,
             OSError,
             json.JSONDecodeError,
         ) as err:
@@ -157,7 +232,11 @@ def get_openaire_access_token(*, force_refresh: bool = False) -> str | None:
 
 def has_openaire_credentials() -> bool:
     """Check if any OpenAIRE credentials are configured or cached."""
-    if _get_env_secret("OPENAIRE_REFRESH_TOKEN") or _get_env_secret("OPENAIRE_API_TOKEN"):
+    if (
+        (_get_env_secret("OPENAIRE_CLIENT_ID") and _get_env_secret("OPENAIRE_CLIENT_SECRET"))
+        or _get_env_secret("OPENAIRE_REFRESH_TOKEN")
+        or _get_env_secret("OPENAIRE_API_TOKEN")
+    ):
         return True
     cached = _load_session_cache()
     return bool(cached is not None and cached.access_token and cached.expires_at > time.time())
@@ -172,10 +251,9 @@ def _openaire_request_json(url: str, *, timeout: float = OPENAIRE_TIMEOUT) -> di
 
     req = urllib.request.Request(url=url, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read()
-            parsed = json.loads(data.decode("utf-8", errors="replace"))
-            return parsed if isinstance(parsed, dict) else None
+        data = urlopen_read_with_retry(req, timeout=timeout)
+        parsed = json.loads(data.decode("utf-8", errors="replace"))
+        return parsed if isinstance(parsed, dict) else None
     except urllib.error.HTTPError as exc:
         if exc.code == 401 and token:
             _log_warn(
@@ -188,14 +266,15 @@ def _openaire_request_json(url: str, *, timeout: float = OPENAIRE_TIMEOUT) -> di
                 retry_headers["Authorization"] = f"Bearer {new_token}"
             retry_req = urllib.request.Request(url=url, headers=retry_headers, method="GET")
             try:
-                with urllib.request.urlopen(retry_req, timeout=timeout) as retry_resp:
-                    retry_data = retry_resp.read()
-                    retry_parsed = json.loads(retry_data.decode("utf-8", errors="replace"))
-                    return retry_parsed if isinstance(retry_parsed, dict) else None
+                retry_data = urlopen_read_with_retry(retry_req, timeout=timeout)
+                retry_parsed = json.loads(retry_data.decode("utf-8", errors="replace"))
+                return retry_parsed if isinstance(retry_parsed, dict) else None
             except (
                 urllib.error.HTTPError,
                 urllib.error.URLError,
+                ssl.SSLError,
                 TimeoutError,
+                http.client.HTTPException,
                 OSError,
                 json.JSONDecodeError,
             ) as retry_err:
@@ -203,7 +282,14 @@ def _openaire_request_json(url: str, *, timeout: float = OPENAIRE_TIMEOUT) -> di
                 return None
         _log_warn(f"OpenAIRE HTTP {exc.code} for URL: {url}")
         return None
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+    except (
+        urllib.error.URLError,
+        ssl.SSLError,
+        TimeoutError,
+        http.client.HTTPException,
+        OSError,
+        json.JSONDecodeError,
+    ) as exc:
         _log_warn(f"OpenAIRE network error for {url}: {exc}")
         return None
 
@@ -297,9 +383,7 @@ def _parse_openaire_record(item: dict[str, Any]) -> PaperRecord | None:
                 u_list = inst.get("urls")
                 if isinstance(u_list, list):
                     for u in u_list:
-                        if (
-                            is_open_access_url(u, inst_oa)
-                        ):
+                        if is_open_access_url(u, inst_oa):
                             pdf_url = u
                             is_oa = True
                             break
@@ -364,17 +448,17 @@ def search_openaire(
 
     filter_parts = ["type:publication"]
     if params.year_from is not None:
-        filter_parts.append(f"from_publication_year:{params.year_from}")
+        filter_parts.append(f"fromPublicationYear:{params.year_from}")
     if params.year_to is not None:
-        filter_parts.append(f"to_publication_year:{params.year_to}")
+        filter_parts.append(f"toPublicationYear:{params.year_to}")
     if params.oa_only:
-        filter_parts.append("best_oa.rights:Open Access")
+        filter_parts.append("accessRight:Open Access")
 
     sort_param = "relevance:desc"
     if params.sort_by == SortBy.CITATIONS:
-        sort_param = "citation_count:desc"
+        sort_param = "citationCount:desc"
     elif params.sort_by == SortBy.YEAR:
-        sort_param = "publication_date:desc"
+        sort_param = "publicationDate:desc"
 
     q_dict = {
         "search": query_str,
@@ -407,7 +491,7 @@ def lookup_openaire_paper(
 ) -> OpenAirePaperLookup:
     """Lookup paper in OpenAIRE v4 by DOI or PID and extract Green OA repository URLs."""
     doi = _normalize_doi(identifier)
-    filter_expr = f"ids.doi:{doi}" if doi else f"id:{identifier.strip()}"
+    filter_expr = f"pid:{doi}" if doi else f"id:{identifier.strip()}"
     url = f"{OPENAIRE_BASE}/research-products?filter={urllib.parse.quote(filter_expr)}"
     payload = _openaire_request_json(url, timeout=timeout)
     if not payload:
@@ -417,7 +501,7 @@ def lookup_openaire_paper(
     if not isinstance(results, list) or not results:
         return OpenAirePaperLookup(paper=None, green_oa_urls=(), datasets=())
 
-    first = results[0]
+    first = next(iter(results))
     if not isinstance(first, dict):
         return OpenAirePaperLookup(paper=None, green_oa_urls=(), datasets=())
 
@@ -432,10 +516,7 @@ def lookup_openaire_paper(
                 urls = inst.get("urls")
                 if isinstance(urls, list):
                     for u in urls:
-                        if (
-                            is_open_access_url(u, is_open)
-                            and u not in green_oa
-                        ):
+                        if is_open_access_url(u, is_open) and u not in green_oa:
                             green_oa.append(u)
 
     return OpenAirePaperLookup(
@@ -471,7 +552,7 @@ def lookup_scholexplorer_links(
 ) -> list[PaperRecord]:
     """Query ScholeXplorer v3 API to discover linked datasets, code repos, and CCDC crystal structures."""
     doi = _normalize_doi(identifier)
-    target_pid = doi if doi else identifier.strip()
+    target_pid = doi or identifier.strip()
     if not target_pid:
         return []
 

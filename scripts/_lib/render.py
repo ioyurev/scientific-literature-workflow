@@ -158,9 +158,7 @@ def _render_pdf_extract_markdown(result: PdfExtractResult) -> str:
                 p_str = ", ".join(str(p) for p in item.pages[:15])
                 if len(item.pages) > 15:
                     p_str = f"{p_str}, ... ({len(item.pages)} pages)"
-                lines.append(
-                    f"- `{item.term}`: **{item.total_hits} hits** (pages: {p_str})"
-                )
+                lines.append(f"- `{item.term}`: **{item.total_hits} hits** (pages: {p_str})")
                 for sn in item.snippets:
                     lines.append(f"  - {sn}")
         lines.append("")

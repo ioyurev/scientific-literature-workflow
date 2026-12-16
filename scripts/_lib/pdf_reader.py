@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,6 +34,7 @@ from _lib.models import (
     _term_matches_text,
     _wiley_headers,
     is_bypass_cache,
+    is_wiley_disabled_for_process,
 )
 
 from .openaire_client import lookup_openaire_green_oa_urls
@@ -62,6 +65,8 @@ def _parse_page_spec(spec: str | None, total_pages: int) -> list[int]:
 
 
 def _fetch_wiley_tdm_pdf(source_or_doi: str, timeout: float) -> bytes | None:
+    if is_wiley_disabled_for_process():
+        return None
     wiley_hdrs = _wiley_headers()
     if not wiley_hdrs:
         return None
@@ -88,25 +93,68 @@ def _fetch_wiley_tdm_pdf(source_or_doi: str, timeout: float) -> bytes | None:
     return None
 
 
+def _build_external_resolver_argv(
+    doi: str,
+    config: ExternalPdfResolverConfig,
+) -> list[str]:
+    args = list(config.cmd)
+    is_lit_pdf_provider = any(
+        marker in tok
+        for tok in args
+        for marker in ("lit_pdf_provider", "resolve-pdf", "resolver.py")
+    )
+    if is_lit_pdf_provider and not config.interactive:
+        if "--transport" not in args:
+            args.extend(["--transport", "auto"])
+        if "--no-browser-cdp" not in args:
+            args.append("--no-browser-cdp")
+    args.append(doi)
+    return args
+
+
+def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "nt":
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+    with contextlib.suppress(OSError):
+        proc.kill()
+    for pipe in (proc.stdout, proc.stderr):
+        if pipe is not None:
+            with contextlib.suppress(OSError):
+                pipe.close()
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        proc.wait(timeout=3.0)
+
+
 def _invoke_external_pdf_resolver(
     doi: str,
     config: ExternalPdfResolverConfig,
 ) -> bytes | None:
+    cmd_args = _build_external_resolver_argv(doi, config)
     try:
-        proc = subprocess.run(
-            [*config.cmd, doi],
-            capture_output=True,
-            timeout=config.timeout_s,
-            check=False,
+        proc = subprocess.Popen(
+            cmd_args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
         _log_warn(f"External PDF resolver failed for DOI '{doi}' ({type(exc).__name__}).")
         return None
-    if proc.returncode == 0 and proc.stdout.startswith(b"%PDF-"):
-        return proc.stdout
-    _log_warn(
-        f"External PDF resolver could not retrieve DOI '{doi}' (exit={proc.returncode})."
-    )
+    try:
+        comm_result = proc.communicate(timeout=config.timeout_s)
+        stdout_bytes = next(iter(comm_result), b"")
+    except subprocess.TimeoutExpired:
+        _terminate_process_tree(proc)
+        _log_warn(f"External PDF resolver failed for DOI '{doi}' (TimeoutExpired).")
+        return None
+    if proc.returncode == 0 and stdout_bytes.startswith(b"%PDF-"):
+        return stdout_bytes
+    _log_warn(f"External PDF resolver could not retrieve DOI '{doi}' (exit={proc.returncode}).")
     return None
 
 
@@ -237,9 +285,7 @@ def _save_cached_pages(
         payload = {
             "version": PDF_PAGES_CACHE_VERSION,
             "source": source,
-            "pages": [
-                {"page_number": p.page_number, "text": p.text} for p in pages
-            ],
+            "pages": [{"page_number": p.page_number, "text": p.text} for p in pages],
         }
         tmp_path = pages_cache_path.with_suffix(".tmp")
         tmp_path.write_text(
@@ -268,8 +314,7 @@ def run_pdf_text(
 
     local_file = (
         Path(cleaned_source)
-        if not cleaned_source.startswith(("https://", "http://"))
-        and Path(cleaned_source).is_file()
+        if not cleaned_source.startswith(("https://", "http://")) and Path(cleaned_source).is_file()
         else None
     )
     resolved_pdf_path = str(local_file.resolve()) if local_file else str(pdf_cache_path)
@@ -356,9 +401,7 @@ def run_pdf_text(
     total_pages = len(all_pages)
     selected_set = set(_parse_page_spec(pages_spec, total_pages))
     summaries = (
-        _summarize_pdf_term_hits(all_pages, selected_set, query_terms)
-        if query_terms
-        else ()
+        _summarize_pdf_term_hits(all_pages, selected_set, query_terms) if query_terms else ()
     )
 
     extracted: list[PdfPageExtract] = []
@@ -368,9 +411,7 @@ def run_pdf_text(
     for page_item in all_pages:
         if page_item.page_number not in selected_set or not page_item.text:
             continue
-        if query_terms and not any(
-            _term_matches_text(t, page_item.text) for t in query_terms
-        ):
+        if query_terms and not any(_term_matches_text(t, page_item.text) for t in query_terms):
             continue
 
         remaining = max_chars - accumulated_chars
@@ -381,9 +422,7 @@ def run_pdf_text(
         if len(text_slice) > remaining:
             text_slice = text_slice[:remaining]
             truncated = True
-        extracted.append(
-            PdfPageExtract(page_number=page_item.page_number, text=text_slice)
-        )
+        extracted.append(PdfPageExtract(page_number=page_item.page_number, text=text_slice))
         accumulated_chars += len(text_slice)
         if truncated:
             break

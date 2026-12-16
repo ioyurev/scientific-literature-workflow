@@ -53,7 +53,7 @@ def _extract_datacite_venue(attrs: dict[str, Any]) -> str | None:
     badge = f"[{': '.join(badge_parts)}]" if badge_parts else ""
     if pub_name and badge:
         return f"{pub_name} {badge}"
-    return pub_name or (badge if badge else None)
+    return pub_name or (badge or None)
 
 
 def _extract_datacite_structure_ids(attrs: dict[str, Any]) -> tuple[str, ...]:
@@ -97,7 +97,7 @@ def _parse_datacite_work(item: dict[str, Any]) -> PaperRecord | None:
                 given = _clean_text(creator.get("givenName")) or ""
                 family = _clean_text(creator.get("familyName")) or ""
                 combined = f"{given} {family}".strip()
-                name = combined if combined else _clean_text(creator.get("name"))
+                name = combined or _clean_text(creator.get("name"))
                 if name:
                     authors.append(name)
 

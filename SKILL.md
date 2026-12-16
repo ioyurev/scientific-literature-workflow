@@ -12,8 +12,9 @@ metadata:
       patterns:
         - tests/**
     Конфиги и метаданные:
-      description: "Конфигурация pre-commit, Git-атрибутов и игнорирования скилла scientific-literature-workflow"
+      description: "Конфигурация сборки, линтинга, pre-commit, Git-атрибутов и игнорирования скилла scientific-literature-workflow"
       patterns:
+        - pyproject.toml
         - .pre-commit-config.yaml
         - .gitignore
         - .gitattributes

@@ -17,11 +17,17 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+from _lib.citation_resolver import run_paper_lookup
 from _lib.models import (
+    S2_CIT_FIELDS,
+    S2_REF_FIELDS,
     PaperRecord,
     Provider,
     SearchParams,
     SortBy,
+    _http_get_bytes,
+    is_s2_disabled_for_process,
+    reset_process_provider_flags,
 )
 from _lib.openaire_client import (
     OpenAirePaperLookup,
@@ -34,9 +40,11 @@ from _lib.openaire_client import (
     lookup_openaire_green_oa_urls,
     lookup_openaire_paper,
     lookup_scholexplorer_links,
+    reset_openaire_runtime_state,
+    search_openaire,
 )
 from _lib.pdf_reader import _fetch_oa_pdf_bytes_for_doi
-from _lib.providers import _run_single_query, run_paper_lookup
+from _lib.providers import _run_single_query
 
 SAMPLE_OPENAIRE_ITEM = {
     "id": "doi_dedup___::901fef681a41530f0bae36880db42d0b",
@@ -92,13 +100,20 @@ SAMPLE_SCHOLEXPLORER_PAYLOAD = {
     "total": 3,
     "result": [
         {
-            "RelationshipType": {"Name": "IsSupplementTo", "SubType": "isSupplementedBy"},
+            "RelationshipType": {
+                "Name": "IsSupplementTo",
+                "SubType": "isSupplementedBy",
+            },
             "target": {
                 "Type": "dataset",
                 "Title": "Crystallographic data for samarium compound (CCDC 1845123)",
                 "Publisher": [{"name": "Cambridge Crystallographic Data Centre"}],
                 "Identifier": [
-                    {"ID": "10.5517/ccdc.csd.cc12345", "IDScheme": "doi", "IDURL": "https://doi.org/10.5517/ccdc.csd.cc12345"},
+                    {
+                        "ID": "10.5517/ccdc.csd.cc12345",
+                        "IDScheme": "doi",
+                        "IDURL": "https://doi.org/10.5517/ccdc.csd.cc12345",
+                    },
                 ],
             },
         },
@@ -109,7 +124,11 @@ SAMPLE_SCHOLEXPLORER_PAYLOAD = {
                 "Title": "XRD analysis tool for samarium sulfides",
                 "Publisher": [{"name": "Zenodo"}],
                 "Identifier": [
-                    {"ID": "10.5281/zenodo.9999999", "IDScheme": "doi", "IDURL": "https://doi.org/10.5281/zenodo.9999999"},
+                    {
+                        "ID": "10.5281/zenodo.9999999",
+                        "IDScheme": "doi",
+                        "IDURL": "https://doi.org/10.5281/zenodo.9999999",
+                    },
                 ],
             },
         },
@@ -120,7 +139,11 @@ SAMPLE_SCHOLEXPLORER_PAYLOAD = {
                 "Title": "Previous study on SmS",
                 "Publisher": [{"name": "Physical Review B"}],
                 "Identifier": [
-                    {"ID": "10.1103/physrevb.1.1", "IDScheme": "doi", "IDURL": "https://doi.org/10.1103/physrevb.1.1"},
+                    {
+                        "ID": "10.1103/physrevb.1.1",
+                        "IDScheme": "doi",
+                        "IDURL": "https://doi.org/10.1103/physrevb.1.1",
+                    },
                 ],
             },
         },
@@ -148,10 +171,11 @@ class MockHTTPResponse:
         exc_val: BaseException | None,
         exc_tb: types.TracebackType | None,
     ) -> None:
-        pass
+        _ = (exc_type, exc_val, exc_tb)
 
 
 def test_token_caching_and_atomic_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
     monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "mock_refresh_token_xyz")
@@ -186,7 +210,10 @@ def test_token_caching_and_atomic_write(tmp_path: Path, monkeypatch: pytest.Monk
     assert has_openaire_credentials() is True
 
 
-def test_session_cache_expiration_and_force_refresh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_session_cache_expiration_and_force_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
     monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "mock_refresh_token_xyz")
@@ -211,7 +238,10 @@ def test_session_cache_expiration_and_force_refresh(tmp_path: Path, monkeypatch:
     assert network_calls == 1
 
 
-def test_http_401_recovery_and_invalidation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_http_401_recovery_and_invalidation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
     monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "valid_rf_token")
@@ -268,15 +298,16 @@ def test_source_all_conditional_inclusion(monkeypatch: pytest.MonkeyPatch) -> No
     openaire_called = False
 
     def mock_search_openaire(p: SearchParams, query: str | None = None) -> list[PaperRecord]:
+        _ = (p, query)
         nonlocal openaire_called
         openaire_called = True
         return []
 
     monkeypatch.setattr("_lib.providers.search_openaire", mock_search_openaire)
-    monkeypatch.setattr("_lib.providers._search_openalex_single", lambda q, p: [])
-    monkeypatch.setattr("_lib.providers._search_s2_single", lambda q, p: [])
-    monkeypatch.setattr("_lib.providers._search_crossref_single", lambda q, p: [])
-    monkeypatch.setattr("_lib.providers._search_arxiv_single", lambda q, p: [])
+    monkeypatch.setattr("_lib.providers._search_openalex_single", lambda _q, _p: [])
+    monkeypatch.setattr("_lib.providers._search_s2_single", lambda _q, _p: [])
+    monkeypatch.setattr("_lib.providers._search_crossref_single", lambda _q, _p: [])
+    monkeypatch.setattr("_lib.providers._search_arxiv_single", lambda _q, _p: [])
 
     # Case A: has_openaire_credentials() is False -> openaire is NOT invoked in Provider.ALL
     monkeypatch.setattr("_lib.providers.has_openaire_credentials", lambda: False)
@@ -309,7 +340,9 @@ def test_source_all_conditional_inclusion(monkeypatch: pytest.MonkeyPatch) -> No
     assert openaire_called is True
 
 
-def test_parse_openaire_record_and_paper_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parse_openaire_record_and_paper_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     rec = _parse_openaire_record(SAMPLE_OPENAIRE_ITEM)
     assert rec is not None
     assert rec.doi == "10.1007/bf00702127"
@@ -334,7 +367,10 @@ def test_parse_openaire_record_and_paper_lookup(monkeypatch: pytest.MonkeyPatch)
     assert lookup.paper is not None
     assert lookup.paper.doi == "10.1007/bf00702127"
     assert len(lookup.green_oa_urls) == 1
-    assert lookup.green_oa_urls[0] == "https://repository.utmn.ru/bitstream/handle/123/paper.pdf"
+    assert (
+        next(iter(lookup.green_oa_urls))
+        == "https://repository.utmn.ru/bitstream/handle/123/paper.pdf"
+    )
 
     # Test lookup_openaire_green_oa_urls directly
     green_urls = lookup_openaire_green_oa_urls("10.1007/bf00702127")
@@ -347,9 +383,10 @@ def test_parse_scholexplorer_links(monkeypatch: pytest.MonkeyPatch) -> None:
 
     links = lookup_scholexplorer_links("10.1515/znb-2018-0170")
     assert len(links) == 3
+    links_iter = iter(links)
 
     # Link 1: CCDC dataset with structure ID
-    dataset_link = links[0]
+    dataset_link = next(links_iter)
     assert dataset_link.source == "scholexplorer"
     assert dataset_link.doi == "10.5517/ccdc.csd.cc12345"
     assert "1845123" in dataset_link.structure_ids
@@ -357,7 +394,7 @@ def test_parse_scholexplorer_links(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "Scholix link" in str(dataset_link.resolution_note)
 
     # Link 2: Software link
-    software_link = links[1]
+    software_link = next(links_iter)
     assert software_link.source == "scholexplorer"
     assert software_link.doi == "10.5281/zenodo.9999999"
     assert "Zenodo [software]" in software_link.venue
@@ -365,7 +402,7 @@ def test_parse_scholexplorer_links(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_pdf_text_green_oa_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     # 1. Wiley TDM returns None
-    monkeypatch.setattr("_lib.pdf_reader._fetch_wiley_tdm_pdf", lambda src, to: None)
+    monkeypatch.setattr("_lib.pdf_reader._fetch_wiley_tdm_pdf", lambda _src, _to: None)
     # 2. OpenAlex returns record without accessible PDF
     mock_oa_work = {
         "locations": [
@@ -400,7 +437,9 @@ def test_pdf_text_green_oa_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     assert b"OpenAIRE Green OA" in pdf_bytes
 
 
-def test_paper_lookup_enrichment_with_openaire_and_scholexplorer(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_paper_lookup_enrichment_with_openaire_and_scholexplorer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     base_paper = PaperRecord(
         title="Sample Study",
         authors=("Author, A.",),
@@ -419,7 +458,10 @@ def test_paper_lookup_enrichment_with_openaire_and_scholexplorer(monkeypatch: py
     )
 
     # Mock _lookup_by_exact_id to return base_paper
-    monkeypatch.setattr("_lib.providers._lookup_by_exact_id", lambda ident, provider, timeout: base_paper)
+    monkeypatch.setattr(
+        "_lib.citation_resolver._lookup_by_exact_id",
+        lambda _ident, provider, timeout: base_paper,
+    )
 
     # Mock OpenAIRE lookup to supply Green OA repository PDF
     mock_lookup = OpenAirePaperLookup(
@@ -427,7 +469,10 @@ def test_paper_lookup_enrichment_with_openaire_and_scholexplorer(monkeypatch: py
         green_oa_urls=("https://repo.example.org/green.pdf",),
         datasets=(),
     )
-    monkeypatch.setattr("_lib.providers.lookup_openaire_paper", lambda ident, timeout: mock_lookup)
+    monkeypatch.setattr(
+        "_lib.citation_resolver.lookup_openaire_paper",
+        lambda _ident, timeout: mock_lookup,
+    )
 
     # Mock DataCite and ScholeXplorer datasets
     dc_dataset = PaperRecord(
@@ -464,8 +509,14 @@ def test_paper_lookup_enrichment_with_openaire_and_scholexplorer(monkeypatch: py
         structure_ids=("999999",),
     )
 
-    monkeypatch.setattr("_lib.providers.find_related_datacite_datasets", lambda ident, timeout: [dc_dataset])
-    monkeypatch.setattr("_lib.providers.lookup_scholexplorer_links", lambda ident, timeout: [sx_dataset])
+    monkeypatch.setattr(
+        "_lib.citation_resolver.find_related_datacite_datasets",
+        lambda _ident, timeout: [dc_dataset],
+    )
+    monkeypatch.setattr(
+        "_lib.citation_resolver.lookup_scholexplorer_links",
+        lambda _ident, timeout: [sx_dataset],
+    )
 
     records = run_paper_lookup(
         identifiers=["10.1007/bf00702127"],
@@ -476,7 +527,7 @@ def test_paper_lookup_enrichment_with_openaire_and_scholexplorer(monkeypatch: py
     )
 
     assert len(records) == 3
-    main_paper = records[0]
+    main_paper = next(iter(records))
     # Enriched with Green OA PDF from OpenAIRE
     assert main_paper.pdf_url == "https://repo.example.org/green.pdf"
     assert main_paper.is_open_access is True
@@ -485,3 +536,104 @@ def test_paper_lookup_enrichment_with_openaire_and_scholexplorer(monkeypatch: py
     dataset_titles = [r.title for r in records[1:]]
     assert "DataCite Raw Data" in dataset_titles
     assert "ScholeXplorer Structure CCDC 999999" in dataset_titles
+
+
+def test_openaire_v4_filter_names_and_aai_400_cached_in_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_openaire_runtime_state()
+    session_file = tmp_path / "openaire_session.json"
+    monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
+    monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "revoked_token")
+    monkeypatch.delenv("OPENAIRE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("OPENAIRE_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("OPENAIRE_API_TOKEN", raising=False)
+
+    aai_calls = 0
+    seen_urls: list[str] = []
+
+    def mock_urlopen(req: Any, timeout: float = 20.0) -> MockHTTPResponse:
+        nonlocal aai_calls
+        url = req.full_url
+        seen_urls.append(url)
+        if "getAccessToken" in url:
+            aai_calls += 1
+            raise urllib.error.HTTPError(url, 400, "Bad Request", {}, io.BytesIO(b"invalid_grant"))
+        return MockHTTPResponse({"header": {"numFound": 1}, "results": [SAMPLE_OPENAIRE_ITEM]})
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+
+    assert get_openaire_access_token() is None
+    assert get_openaire_access_token() is None
+    assert aai_calls == 1
+
+    lookup = lookup_openaire_paper("10.1007/bf00702127")
+    assert lookup.paper is not None
+    assert any("filter=pid%3A10.1007/bf00702127" in u for u in seen_urls)
+
+    params = SearchParams(
+        queries=("Sm2S3",),
+        provider=Provider.OPENAIRE,
+        limit=5,
+        year_from=2020,
+        year_to=2025,
+        sort_by=SortBy.CITATIONS,
+        oa_only=True,
+        require_terms=(),
+        exclude_terms=(),
+        author_filter=None,
+        compact=False,
+        timeout=10.0,
+    )
+    recs = search_openaire(params, query="Sm2S3")
+    assert len(recs) == 1
+    search_url = next(reversed(seen_urls))
+    assert "fromPublicationYear%3A2020" in search_url
+    assert "toPublicationYear%3A2025" in search_url
+    assert "accessRight%3AOpen+Access" in search_url
+    assert "sort=citationCount%3Adesc" in search_url
+
+
+def test_openaire_oidc_client_credentials_flow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_openaire_runtime_state()
+    session_file = tmp_path / "openaire_session.json"
+    monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
+    monkeypatch.setenv("OPENAIRE_CLIENT_ID", "demo-client")
+    monkeypatch.setenv("OPENAIRE_CLIENT_SECRET", "demo-secret")  # pragma: allowlist secret
+    monkeypatch.delenv("OPENAIRE_REFRESH_TOKEN", raising=False)
+
+    def mock_urlopen(req: Any, timeout: float = 15.0) -> MockHTTPResponse:
+        assert "aai.openaire.eu/oidc/token" in req.full_url
+        assert req.headers.get("Authorization", "").startswith("Basic ")
+        return MockHTTPResponse({"access_token": "oidc_tok_999", "expires_in": 3600})
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+    tok = get_openaire_access_token()
+    assert tok == "oidc_tok_999"
+
+
+def test_s2_fields_exclude_tldr_and_403_disables_s2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_process_provider_flags()
+    monkeypatch.setenv("LIT_SEARCH_CACHE_DIR", str(tmp_path))
+    assert "tldr" not in S2_REF_FIELDS
+    assert "tldr" not in S2_CIT_FIELDS
+
+    def mock_urlopen(req: Any, timeout: float = 10.0) -> MockHTTPResponse:
+        raise urllib.error.HTTPError(
+            req.full_url, 403, "Forbidden", {}, io.BytesIO(b'{"message":"Forbidden"}')
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+    assert (
+        _http_get_bytes(
+            url="https://api.semanticscholar.org/graph/v1/paper/DOI:10.1007/x",
+            timeout=5.0,
+        )
+        is None
+    )
+    assert is_s2_disabled_for_process() is True
+    reset_process_provider_flags()

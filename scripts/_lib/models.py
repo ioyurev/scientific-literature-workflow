@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import html
+import http.client
+import inspect
 import json
 import os
 import re
 import shlex
+import ssl
 import sys
 import tempfile
 import time
@@ -20,8 +23,7 @@ from pathlib import Path
 from typing import Any
 
 USER_AGENT = (
-    "ScientificLiteratureWorkflow/1.1 "
-    "(https://openalex.org; mailto:research-agent@example.org)"
+    "ScientificLiteratureWorkflow/1.1 (https://openalex.org; mailto:research-agent@example.org)"
 )
 OPENALEX_BASE = "https://api.openalex.org"
 S2_BASE = "https://api.semanticscholar.org/graph/v1"
@@ -30,6 +32,7 @@ ARXIV_BASE = "https://export.arxiv.org/api/query"
 DATACITE_BASE = "https://api.datacite.org"
 OPENAIRE_BASE = "https://api.openaire.eu/graph/v4"
 OPENAIRE_AAI_TOKEN_URL = "https://services.openaire.eu/uoa-user-management/api/users/getAccessToken"  # noqa: S105  # public OAuth token endpoint URL, not a secret
+OPENAIRE_OIDC_TOKEN_URL = "https://aai.openaire.eu/oidc/token"  # noqa: S105  # public OIDC token endpoint URL, not a secret
 SCHOLEXPLORER_BASE = "https://api.scholexplorer.openaire.eu/v3"
 OPENCITATIONS_BASE = "https://api.opencitations.net/index/v2"
 WILEY_TDM_BASE = "https://api.wiley.com/onlinelibrary/tdm/v1/articles"
@@ -44,18 +47,17 @@ S2_REF_FIELDS = (
     "citedPaper.title,citedPaper.authors,citedPaper.year,citedPaper.venue,"
     "citedPaper.citationCount,citedPaper.influentialCitationCount,"
     "citedPaper.isOpenAccess,citedPaper.openAccessPdf,citedPaper.abstract,"
-    "citedPaper.tldr,citedPaper.url"
+    "citedPaper.url"
 )
 S2_CIT_FIELDS = (
     "intents,isInfluential,citingPaper.paperId,citingPaper.externalIds,"
     "citingPaper.title,citingPaper.authors,citingPaper.year,citingPaper.venue,"
     "citingPaper.citationCount,citingPaper.influentialCitationCount,"
     "citingPaper.isOpenAccess,citingPaper.openAccessPdf,citingPaper.abstract,"
-    "citingPaper.tldr,citingPaper.url"
+    "citingPaper.url"
 )
 
 FIRST_INDEX = 0
-SECOND_INDEX = 1
 LAST_INDEX = -1
 MAX_OPENALEX_BATCH = 40
 DEFAULT_MAX_PDF_CHARS = 15000
@@ -65,6 +67,8 @@ HTTP_CACHE_TTL_SECONDS = 7 * 24 * 3600
 PDF_PAGES_CACHE_VERSION = "v1"
 
 _BYPASS_CACHE = False
+_S2_DISABLED_FOR_PROCESS = False
+_WILEY_DISABLED_FOR_PROCESS = False
 
 
 def set_bypass_cache(bypass: bool) -> None:
@@ -76,6 +80,30 @@ def is_bypass_cache() -> bool:
     return _BYPASS_CACHE
 
 
+def is_s2_disabled_for_process() -> bool:
+    return _S2_DISABLED_FOR_PROCESS
+
+
+def mark_s2_disabled_for_process() -> None:
+    global _S2_DISABLED_FOR_PROCESS
+    _S2_DISABLED_FOR_PROCESS = True
+
+
+def is_wiley_disabled_for_process() -> bool:
+    return _WILEY_DISABLED_FOR_PROCESS
+
+
+def mark_wiley_disabled_for_process() -> None:
+    global _WILEY_DISABLED_FOR_PROCESS
+    _WILEY_DISABLED_FOR_PROCESS = True
+
+
+def reset_process_provider_flags() -> None:
+    global _S2_DISABLED_FOR_PROCESS, _WILEY_DISABLED_FOR_PROCESS
+    _S2_DISABLED_FOR_PROCESS = False
+    _WILEY_DISABLED_FOR_PROCESS = False
+
+
 def _get_cache_root() -> Path:
     custom = os.environ.get("LIT_SEARCH_CACHE_DIR", "").strip()
     if custom:
@@ -84,6 +112,7 @@ def _get_cache_root() -> Path:
         if (directory / "SKILL.md").is_file():
             return directory / ".lit_search_cache" / "lit_search"
     return Path(tempfile.gettempdir()) / "lit_search_cache"
+
 
 ATOM_NS = "{http://www.w3.org/2005/Atom}"
 ARXIV_NS = "{http://arxiv.org/schemas/atom}"
@@ -234,12 +263,14 @@ class ExternalPdfResolverConfig:
 
     cmd: tuple[str, ...]
     timeout_s: float = 30.0
+    interactive: bool = False
 
 
 def parse_external_pdf_resolver_cmd(
     raw_cmd: str,
     *,
     timeout_s: float = 30.0,
+    interactive: bool = False,
 ) -> ExternalPdfResolverConfig | None:
     """Parse PDF_RESOLVER_CMD string into a tokenized command configuration."""
     cleaned_raw = raw_cmd.strip()
@@ -249,7 +280,11 @@ def parse_external_pdf_resolver_cmd(
     cleaned_tokens = tuple(tok.strip("\"'") for tok in tokens if tok.strip("\"'"))
     if not cleaned_tokens:
         return None
-    return ExternalPdfResolverConfig(cmd=cleaned_tokens, timeout_s=timeout_s)
+    return ExternalPdfResolverConfig(
+        cmd=cleaned_tokens,
+        timeout_s=timeout_s,
+        interactive=interactive,
+    )
 
 
 def _log_warn(message: str) -> None:
@@ -316,14 +351,80 @@ def _record_matches_filters(
     haystack = " ".join(
         part for part in (record.title, record.abstract or "", record.tldr or "") if part
     )
-    if require_terms and not any(
-        _term_matches_text(term, haystack) for term in require_terms
-    ):
+    if require_terms and not any(_term_matches_text(term, haystack) for term in require_terms):
         return False
-    return not (
-        exclude_terms
-        and any(_term_matches_text(term, haystack) for term in exclude_terms)
-    )
+    return not (exclude_terms and any(_term_matches_text(term, haystack) for term in exclude_terms))
+
+
+def build_ssl_context() -> ssl.SSLContext:
+    """Create a certificate-verifying SSLContext tolerant of proxy EOF on OpenSSL 3+."""
+    ctx = ssl.create_default_context()
+    eof_flag = getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
+    if isinstance(eof_flag, int) and eof_flag:
+        ctx.options |= eof_flag
+    return ctx
+
+
+def _parse_retry_after_seconds(exc: urllib.error.HTTPError, default_s: float) -> float:
+    raw = exc.headers.get("Retry-After") if exc.headers is not None else None
+    if raw:
+        try:
+            parsed = float(str(raw).strip())
+            if parsed > 0:
+                return min(parsed, 5.0)
+        except ValueError:
+            pass
+    return min(default_s, 5.0)
+
+
+def _urlopen_once(
+    request: urllib.request.Request,
+    *,
+    timeout: float,
+    ssl_ctx: ssl.SSLContext | None,
+) -> Any:
+    if ssl_ctx is not None and request.full_url.startswith("https://"):
+        try:
+            params = inspect.signature(urllib.request.urlopen).parameters
+            if "context" in params:
+                return urllib.request.urlopen(request, timeout=timeout, context=ssl_ctx)
+        except (TypeError, ValueError):
+            pass
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def urlopen_read_with_retry(
+    request: urllib.request.Request,
+    *,
+    timeout: float,
+    max_attempts: int = 3,
+) -> bytes:
+    """Execute HTTP request via urllib with retries on 429/5xx/TLS EOF/network glitches."""
+    ssl_ctx = build_ssl_context() if request.full_url.startswith("https://") else None
+    for attempt in range(max_attempts):
+        try:
+            with _urlopen_once(request, timeout=timeout, ssl_ctx=ssl_ctx) as response:
+                return bytes(response.read())
+        except urllib.error.HTTPError as exc:
+            is_last = attempt + 1 >= max_attempts
+            if exc.code == 429 and not is_last:
+                time.sleep(_parse_retry_after_seconds(exc, 1.5 * (attempt + 1)))
+                continue
+            if exc.code in (502, 503, 504) and not is_last:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise
+        except (
+            urllib.error.URLError,
+            ssl.SSLError,
+            TimeoutError,
+            http.client.HTTPException,
+            OSError,
+        ):
+            if attempt + 1 >= max_attempts:
+                raise
+            time.sleep(0.7 * (attempt + 1))
+    raise RuntimeError("Unreachable retry exit")
 
 
 def _http_get_bytes(
@@ -352,30 +453,47 @@ def _http_get_bytes(
             except OSError:
                 pass
 
-    for attempt in range(2):
-        request = urllib.request.Request(url=url, headers=headers, method="GET")
+    request = urllib.request.Request(url=url, headers=headers, method="GET")
+    try:
+        data = urlopen_read_with_retry(request, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403 and url.startswith(S2_BASE):
+            if not is_s2_disabled_for_process():
+                mark_s2_disabled_for_process()
+                _log_warn(
+                    "Semantic Scholar returned HTTP 403 (IP blocked or key required). "
+                    "Disabling S2 for the rest of this run; set S2_API_KEY or run via proxy."
+                )
+            return None
+        if exc.code == 403 and url.startswith(WILEY_TDM_BASE):
+            if not is_wiley_disabled_for_process():
+                mark_wiley_disabled_for_process()
+                _log_warn(
+                    "Wiley TDM returned HTTP 403 (check WILEY_TDM_TOKEN entitlement); "
+                    "falling back to OpenAlex/OpenAIRE OA mirrors."
+                )
+            return None
+        _log_warn(f"HTTP {exc.code} for URL: {url}")
+        return None
+    except (
+        urllib.error.URLError,
+        ssl.SSLError,
+        TimeoutError,
+        http.client.HTTPException,
+        OSError,
+    ) as exc:
+        _log_warn(f"Network error for {url}: {exc}")
+        return None
+
+    if cache_file is not None and data:
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                data: bytes = response.read()
-                if cache_file is not None and data:
-                    try:
-                        cache_file.parent.mkdir(parents=True, exist_ok=True)
-                        tmp_file = cache_file.with_suffix(".tmp")
-                        tmp_file.write_bytes(data)
-                        tmp_file.replace(cache_file)
-                    except OSError:
-                        pass
-                return data
-        except urllib.error.HTTPError as exc:
-            if exc.code == 429 and attempt == 0:
-                time.sleep(1.5)
-                continue
-            _log_warn(f"HTTP {exc.code} for URL: {url}")
-            return None
-        except (urllib.error.URLError, TimeoutError) as exc:
-            _log_warn(f"Network error for {url}: {exc}")
-            return None
-    return None
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = cache_file.with_suffix(".tmp")
+            tmp_file.write_bytes(data)
+            tmp_file.replace(cache_file)
+        except OSError:
+            pass
+    return data
 
 
 def _http_get_json(
@@ -469,9 +587,7 @@ def _merge_records(primary: PaperRecord, secondary: PaperRecord) -> PaperRecord:
             merged_funders.append(f_item)
 
     authors = (
-        primary.authors
-        if len(primary.authors) >= len(secondary.authors)
-        else secondary.authors
+        primary.authors if len(primary.authors) >= len(secondary.authors) else secondary.authors
     )
     doi = primary.doi or secondary.doi
     url = f"https://doi.org/{doi}" if doi else (primary.url or secondary.url)
