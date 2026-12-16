@@ -1,0 +1,38 @@
+exclude: '^(\.venv/|\.lit_search_cache/|\.pytest_cache/|\.ruff_cache/|\.mypy_cache/)'
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --no-project --with ruff ruff check --fix
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --no-project --with ruff ruff format
+        language: system
+        types: [python]
+        pass_filenames: true
+
+      - id: mypy
+        name: mypy
+        entry: uv run --no-project --with mypy mypy --ignore-missing-imports
+        language: system
+        files: ^scripts/.*\.py$
+        pass_filenames: true
+
+      - id: vulture
+        name: vulture
+        entry: uv run --no-project --with vulture vulture scripts tests
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: detect-secrets
+        name: detect-secrets
+        entry: uv run --no-project --with detect-secrets detect-secrets-hook
+        language: system
+        pass_filenames: true
+        files: \.(py|json|ya?ml|toml)$

@@ -12,8 +12,9 @@ metadata:
       patterns:
         - tests/**
     Конфиги и метаданные:
-      description: "Конфигурация Git-атрибутов и игнорирования скилла scientific-literature-workflow"
+      description: "Конфигурация pre-commit, Git-атрибутов и игнорирования скилла scientific-literature-workflow"
       patterns:
+        - .pre-commit-config.yaml
         - .gitignore
         - .gitattributes
 ---
