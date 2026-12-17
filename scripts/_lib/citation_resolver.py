@@ -10,6 +10,12 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from _lib.datacite_client import _lookup_datacite_single, find_related_datacite_datasets
+from _lib.http_client import (
+    _http_get_bytes,
+    _http_get_json,
+    _s2_headers,
+    is_s2_disabled_for_process,
+)
 from _lib.models import (
     ARXIV_BASE,
     ARXIV_ID_RE,
@@ -28,15 +34,11 @@ from _lib.models import (
     PaperRecord,
     Provider,
     _deduplicate_papers,
-    _http_get_bytes,
-    _http_get_json,
     _log_warn,
     _normalize_doi,
-    _s2_headers,
-    is_s2_disabled_for_process,
 )
+from _lib.openaire_auth import has_openaire_credentials
 from _lib.openaire_client import (
-    has_openaire_credentials,
     lookup_openaire_paper,
     lookup_scholexplorer_links,
 )

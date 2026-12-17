@@ -7,6 +7,12 @@ import xml.etree.ElementTree as ET
 from dataclasses import replace
 
 from _lib.datacite_client import _search_datacite_single
+from _lib.http_client import (
+    _http_get_bytes,
+    _http_get_json,
+    _s2_headers,
+    is_s2_disabled_for_process,
+)
 from _lib.models import (
     ARXIV_BASE,
     ATOM_NS,
@@ -19,17 +25,14 @@ from _lib.models import (
     SearchParams,
     SortBy,
     _deduplicate_papers,
-    _http_get_bytes,
-    _http_get_json,
     _log_warn,
     _merge_records,
     _normalize_title_key,
     _record_matches_filters,
-    _s2_headers,
     _sort_papers,
-    is_s2_disabled_for_process,
 )
-from _lib.openaire_client import has_openaire_credentials, search_openaire
+from _lib.openaire_auth import has_openaire_credentials
+from _lib.openaire_client import search_openaire
 from _lib.parsers import (
     _parse_arxiv_entry,
     _parse_crossref_work,

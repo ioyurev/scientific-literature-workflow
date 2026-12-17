@@ -6,6 +6,7 @@ import urllib.parse
 from dataclasses import replace
 from typing import Any
 
+from .http_client import _http_get_json
 from .models import (
     DATACITE_BASE,
     FIRST_INDEX,
@@ -14,7 +15,6 @@ from .models import (
     SearchParams,
     SortBy,
     _clean_text,
-    _http_get_json,
     _normalize_doi,
 )
 

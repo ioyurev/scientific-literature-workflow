@@ -18,6 +18,11 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from _lib.citation_resolver import run_paper_lookup
+from _lib.http_client import (
+    _http_get_bytes,
+    is_s2_disabled_for_process,
+    reset_process_provider_flags,
+)
 from _lib.models import (
     S2_CIT_FIELDS,
     S2_REF_FIELDS,
@@ -25,22 +30,21 @@ from _lib.models import (
     Provider,
     SearchParams,
     SortBy,
-    _http_get_bytes,
-    is_s2_disabled_for_process,
-    reset_process_provider_flags,
 )
-from _lib.openaire_client import (
-    OpenAirePaperLookup,
+from _lib.openaire_auth import (
     _load_session_cache,
     _openaire_request_json,
-    _parse_openaire_record,
     _save_session_cache,
     get_openaire_access_token,
     has_openaire_credentials,
+    reset_openaire_runtime_state,
+)
+from _lib.openaire_client import (
+    OpenAirePaperLookup,
+    _parse_openaire_record,
     lookup_openaire_green_oa_urls,
     lookup_openaire_paper,
     lookup_scholexplorer_links,
-    reset_openaire_runtime_state,
     search_openaire,
 )
 from _lib.pdf_reader import _fetch_oa_pdf_bytes_for_doi
@@ -177,7 +181,7 @@ class MockHTTPResponse:
 def test_token_caching_and_atomic_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
-    monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "mock_refresh_token_xyz")
     monkeypatch.delenv("OPENAIRE_API_TOKEN", raising=False)
 
@@ -215,7 +219,7 @@ def test_session_cache_expiration_and_force_refresh(
 ) -> None:
     reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
-    monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "mock_refresh_token_xyz")
 
     # Save expired session token
@@ -243,7 +247,7 @@ def test_http_401_recovery_and_invalidation(
 ) -> None:
     reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
-    monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "valid_rf_token")
 
     # Start with stale cached access token
@@ -543,7 +547,7 @@ def test_openaire_v4_filter_names_and_aai_400_cached_in_process(
 ) -> None:
     reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
-    monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "revoked_token")
     monkeypatch.delenv("OPENAIRE_CLIENT_ID", raising=False)
     monkeypatch.delenv("OPENAIRE_CLIENT_SECRET", raising=False)
@@ -599,7 +603,7 @@ def test_openaire_oidc_client_credentials_flow(
 ) -> None:
     reset_openaire_runtime_state()
     session_file = tmp_path / "openaire_session.json"
-    monkeypatch.setattr("_lib.openaire_client._get_session_cache_path", lambda: session_file)
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
     monkeypatch.setenv("OPENAIRE_CLIENT_ID", "demo-client")
     monkeypatch.setenv("OPENAIRE_CLIENT_SECRET", "demo-secret")  # pragma: allowlist secret
     monkeypatch.delenv("OPENAIRE_REFRESH_TOKEN", raising=False)

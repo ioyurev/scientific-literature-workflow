@@ -8,6 +8,12 @@ from dataclasses import replace
 from typing import Any
 
 from _lib.citation_resolver import _lookup_openalex_raw, run_paper_lookup
+from _lib.http_client import (
+    _http_get_bytes,
+    _http_get_json,
+    _s2_headers,
+    is_s2_disabled_for_process,
+)
 from _lib.models import (
     LAST_INDEX,
     MAX_OPENALEX_BATCH,
@@ -21,13 +27,9 @@ from _lib.models import (
     PaperRecord,
     Provider,
     _clean_text,
-    _http_get_bytes,
-    _http_get_json,
     _merge_records,
     _normalize_doi,
     _normalize_title_key,
-    _s2_headers,
-    is_s2_disabled_for_process,
 )
 from _lib.parsers import _parse_openalex_work, _parse_s2_paper
 

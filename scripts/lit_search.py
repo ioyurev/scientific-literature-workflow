@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _lib.citation_resolver import run_paper_lookup
 from _lib.graph import run_graph
+from _lib.http_client import _get_env_secret
 from _lib.models import (
     DEFAULT_MAX_PDF_CHARS,
     GraphMode,
@@ -31,7 +32,6 @@ from _lib.models import (
     Provider,
     SearchParams,
     SortBy,
-    _get_env_secret,
     _parse_csv_terms,
     parse_external_pdf_resolver_cmd,
     set_bypass_cache,

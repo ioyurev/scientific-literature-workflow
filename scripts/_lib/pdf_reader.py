@@ -13,6 +13,12 @@ import sys
 import urllib.parse
 from pathlib import Path
 
+from _lib.http_client import (
+    _http_get_bytes,
+    _http_get_json,
+    _wiley_headers,
+    is_wiley_disabled_for_process,
+)
 from _lib.models import (
     FIRST_INDEX,
     LAST_INDEX,
@@ -27,14 +33,10 @@ from _lib.models import (
     PdfTermHitSummary,
     _clean_text,
     _get_cache_root,
-    _http_get_bytes,
-    _http_get_json,
     _log_warn,
     _normalize_doi,
     _term_matches_text,
-    _wiley_headers,
     is_bypass_cache,
-    is_wiley_disabled_for_process,
 )
 
 from .openaire_client import lookup_openaire_green_oa_urls
