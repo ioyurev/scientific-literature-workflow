@@ -188,8 +188,6 @@ def search_openaire(
         filter_parts.append(f"fromPublicationYear:{params.year_from}")
     if params.year_to is not None:
         filter_parts.append(f"toPublicationYear:{params.year_to}")
-    if params.oa_only:
-        filter_parts.append("accessRight:Open Access")
 
     sort_param = "relevance:desc"
     if params.sort_by == SortBy.CITATIONS:

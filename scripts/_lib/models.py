@@ -189,7 +189,6 @@ class SearchParams:
     year_from: int | None
     year_to: int | None
     sort_by: SortBy
-    oa_only: bool
     require_terms: tuple[str, ...]
     exclude_terms: tuple[str, ...]
     author_filter: str | None

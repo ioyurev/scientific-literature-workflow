@@ -291,7 +291,6 @@ def test_source_all_conditional_inclusion(monkeypatch: pytest.MonkeyPatch) -> No
         year_from=None,
         year_to=None,
         sort_by=SortBy.RELEVANCE,
-        oa_only=False,
         require_terms=(),
         exclude_terms=(),
         author_filter=None,
@@ -333,7 +332,6 @@ def test_source_all_conditional_inclusion(monkeypatch: pytest.MonkeyPatch) -> No
         year_from=None,
         year_to=None,
         sort_by=SortBy.RELEVANCE,
-        oa_only=False,
         require_terms=(),
         exclude_terms=(),
         author_filter=None,
@@ -582,7 +580,6 @@ def test_openaire_v4_filter_names_and_aai_400_cached_in_process(
         year_from=2020,
         year_to=2025,
         sort_by=SortBy.CITATIONS,
-        oa_only=True,
         require_terms=(),
         exclude_terms=(),
         author_filter=None,
@@ -594,7 +591,6 @@ def test_openaire_v4_filter_names_and_aai_400_cached_in_process(
     search_url = next(reversed(seen_urls))
     assert "fromPublicationYear%3A2020" in search_url
     assert "toPublicationYear%3A2025" in search_url
-    assert "accessRight%3AOpen+Access" in search_url
     assert "sort=citationCount%3Adesc" in search_url
 
 

@@ -51,8 +51,6 @@ def _search_openalex_single(query: str, params: SearchParams) -> list[PaperRecor
         filters.append(f"from_publication_date:{params.year_from}-01-01")
     if params.year_to is not None:
         filters.append(f"to_publication_date:{params.year_to}-12-31")
-    if params.oa_only:
-        filters.append("is_oa:true")
     if filters:
         query_params["filter"] = ",".join(filters)
 
@@ -93,8 +91,6 @@ def _search_s2_single(query: str, params: SearchParams) -> list[PaperRecord]:
         query_params["year"] = f"{start}-{end}"
 
     url = f"{S2_BASE}/paper/search?{urllib.parse.urlencode(query_params)}"
-    if params.oa_only:
-        url = f"{url}&openAccessPdf"
 
     payload = _http_get_json(url=url, timeout=params.timeout, extra_headers=_s2_headers())
     if not payload:
@@ -142,7 +138,7 @@ def _search_crossref_single(query: str, params: SearchParams) -> list[PaperRecor
     for item in items:
         if isinstance(item, dict):
             parsed = _parse_crossref_work(item)
-            if parsed is not None and (not params.oa_only or parsed.is_open_access):
+            if parsed is not None:
                 out.append(parsed)
     return out
 

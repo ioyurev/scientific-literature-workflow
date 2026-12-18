@@ -88,11 +88,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Sort order (default: relevance).",
     )
     search_p.add_argument(
-        "--oa-only",
-        action="store_true",
-        help="Return only open-access works with available PDFs.",
-    )
-    search_p.add_argument(
         "--require-terms",
         type=str,
         default=None,
@@ -276,7 +271,6 @@ def main() -> None:
             year_from=args.year_from,
             year_to=args.year_to,
             sort_by=args.sort,
-            oa_only=args.oa_only,
             require_terms=_parse_csv_terms(args.require_terms),
             exclude_terms=_parse_csv_terms(args.exclude_terms),
             author_filter=args.author,

@@ -110,7 +110,6 @@ uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py searc
 | `--year-from` | int (optional) | Lower bound on publication year |
 | `--year-to` | int (optional) | Upper bound on publication year |
 | `--sort` | `relevance` (default), `citations`, `year` | Sort merged results by API relevance/`query_overlap`, citations, or recency |
-| `--oa-only` | flag | Keep only Open Access records with available PDF links |
 | `--require-terms` | comma-separated strings | Keep only records matching at least one term (word-boundary/formula aware for short symbols) |
 | `--exclude-terms` | comma-separated strings | Drop records matching any excluded term |
 | `--author` | string | Filter results by author surname substring |
