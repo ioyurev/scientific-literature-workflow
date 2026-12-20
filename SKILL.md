@@ -3,15 +3,18 @@ name: scientific-literature-workflow
 description: Structured protocol and CLI workflow for scientific literature search, citation graph expansion, source triage, and full-text analysis using local Zotero (zotero-cli) and external scholarly APIs (scripts/lit_search.py across OpenAlex, Semantic Scholar, Crossref, arXiv, and DataCite). Use this skill whenever a task requires finding, verifying, or reviewing published research, checking whether a topic or system has been studied, chasing citations (prior and derivative works), locating linked crystal structures or datasets, or reading and analyzing scientific papers. Trigger even when the user says only find papers on X, has anyone studied Y, check what this article says, or expand references from this DOI. Not for formatting an existing BibTeX file, validating DOIs already in a manuscript bibliography, or prose style editing without literature analysis.
 metadata:
   context-categories: |
-    Код:
+    code:
+      title: "Код"
       description: "CLI-скрипт lit_search.py и клиенты OpenAlex/S2/Crossref/arXiv/DataCite/OpenAIRE (scripts/)"
       patterns:
         - scripts/**
-    Тесты:
+    tests:
+      title: "Тесты"
       description: "Unit-тесты CLI-клиентов и кэша скилла scientific-literature-workflow (tests/)"
       patterns:
         - tests/**
-    Конфиги и метаданные:
+    configs:
+      title: "Конфиги и метаданные"
       description: "Конфигурация сборки, линтинга, pre-commit, Git-атрибутов и игнорирования скилла scientific-literature-workflow"
       patterns:
         - pyproject.toml
