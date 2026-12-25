@@ -73,6 +73,8 @@ zotero-cli annotations list --item-key <ITEM_KEY>
 zotero-cli synthesize --collection <COLLECTION_KEY> --tag <TAG> --format markdown
 ~~~
 
+> **Gotcha (PDF outline & scanned PDFs):** `zotero-cli outline` requires `PyMuPDF` (`uv tool install --upgrade 'zotero-mcp-server[pdf]'`). Older journal PDFs without an embedded OCR text layer return `*[No text layer on this page — it is a scanned image]*` from `zotero-cli read`; treat them as unread until OCR or visual inspection is performed.
+
 ### 1.4 Single-item citation lookup via `zotero-cli related`
 
 ~~~bash
@@ -140,6 +142,8 @@ uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py paper
 ~~~
 
 > **Note on crystallographic identifiers (`CCDC` / `CSD` vs `ICSD`):** DataCite deterministically returns `CCDC` and `CSD` deposition numbers (`Structure IDs: CCDC ...` or `CSD ...`) from structured schema fields (`identifiers` / `alternateIdentifiers`). True **ICSD Collection Codes (`idnum`)** belong to the proprietary FIZ Karlsruhe database (`icsd.fiz-karlsruhe.de/api`) and are **not available** via any free open API. Never conflate `CSD`/`CCDC` deposition numbers with `ICSD` numbers.
+>
+> **Gotcha (free-text `paper` resolution):** `lit_search.py paper "<citation string>"` can occasionally resolve to an unrelated record when the title is ambiguous or missing from Crossref/OpenAlex. Always cross-check the returned author, year, and title against the target citation before relying on its DOI.
 
 ### 2.3 `graph` — multi-seed co-citation and bibliographic coupling
 
