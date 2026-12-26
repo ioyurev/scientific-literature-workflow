@@ -12,13 +12,38 @@ import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from _lib.http_client import _get_env_secret
 from _lib.models import OutputFormat, _log_warn
 from _lib.render import _emit_output
 
 DEFAULT_BOOK_TIMEOUT_S = 60.0
+_MAX_STDERR_BYTES = 8192
+_STDERR_HINT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("timeout", ("timed out", "timeout", "deadline exceeded")),
+    ("rate_limit", ("429", "rate limit", "too many requests")),
+    ("captcha_or_blocked", ("captcha", "cloudflare", "403", "forbidden", "access denied")),
+    ("not_found", ("404", "not found", "no such")),
+    ("network", ("connection", "dns", "ssl", "tls", "reset", "eof", "502", "503", "504")),
+    ("io_or_disk", ("permission denied", "no space", "read-only")),
+)
+
+
+def _classify_resolver_stderr(err_sink: IO[bytes]) -> str:
+    """Classify resolver stderr into a neutral failure category without leaking raw output."""
+    try:
+        err_sink.seek(0)
+        raw = err_sink.read(_MAX_STDERR_BYTES)
+    except OSError:
+        return "unclassified"
+    if not raw:
+        return "unclassified"
+    lowered = raw.decode("utf-8", errors="replace").lower()
+    for hint, needles in _STDERR_HINT_RULES:
+        if any(needle in lowered for needle in needles):
+            return hint
+    return "unclassified"
 
 
 class BookResolverError(RuntimeError):
@@ -102,8 +127,11 @@ def _invoke_book_resolver(
         except subprocess.TimeoutExpired:
             _terminate_process_tree(proc)
             raise BookResolverError("External book resolver timed out (TimeoutExpired).") from None
-    if proc.returncode != 0:
-        raise BookResolverError(f"External book resolver failed (exit={proc.returncode}).")
+        if proc.returncode != 0:
+            hint = _classify_resolver_stderr(err_sink)
+            raise BookResolverError(
+                f"External book resolver failed (exit={proc.returncode}, hint={hint})."
+            )
     try:
         parsed = json.loads(stdout_bytes.decode("utf-8", errors="replace"))
     except json.JSONDecodeError:

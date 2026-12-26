@@ -145,3 +145,35 @@ def test_dispatch_book_command_unconfigured_exits_2(monkeypatch: pytest.MonkeyPa
     with pytest.raises(SystemExit) as exc_info:
         dispatch_book_command(args)
     assert exc_info.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("stderr_text", "expected_hint"),
+    [
+        ("Request timed out after 60s", "timeout"),
+        ("HTTP 429 Too Many Requests", "rate_limit"),
+        ("Blocked by Cloudflare captcha challenge", "captcha_or_blocked"),
+        ("HTTP 404 item not found", "not_found"),
+        ("TLS handshake EOF on upstream mirror", "network"),
+        ("Permission denied while writing file", "io_or_disk"),
+        ("Unexpected internal fault", "unclassified"),
+        ("", "unclassified"),
+    ],
+)
+def test_book_get_classifies_stderr_without_leaking_raw_output(
+    tmp_path: Path,
+    stderr_text: str,
+    expected_hint: str,
+) -> None:
+    canary = "CANARY_RAW_STDERR_MARKER"
+    url_canary = "https://private-mirror.example/internal"
+    payload = f"{stderr_text} {canary} {url_canary}" if stderr_text else ""
+    cfg = _write_stub(tmp_path, f"import sys\nsys.stderr.write({payload!r})\nsys.exit(3)\n")
+
+    with pytest.raises(BookResolverError) as exc_info:
+        run_book_get(config=cfg, book_id="Book#1")
+
+    msg = str(exc_info.value)
+    assert f"exit=3, hint={expected_hint}" in msg
+    assert canary not in msg
+    assert url_canary not in msg

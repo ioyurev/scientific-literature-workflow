@@ -199,7 +199,7 @@ uv run --script .agents/skills/scientific-literature-workflow/scripts/lit_search
 
 ### 2.6 `book-search`, `book-get`, `book-read` — optional `BOOK_RESOLVER_CMD` hook
 
-When `BOOK_RESOLVER_CMD` is configured in `.env` or the process environment, `lit_search.py` delegates book discovery, download, and reading to that external CLI using a neutral JSON contract (`stderr` from the child process is suppressed and never forwarded):
+When `BOOK_RESOLVER_CMD` is configured in `.env` or the process environment, `lit_search.py` delegates book discovery, download, and reading to that external CLI using a neutral JSON contract (raw `stderr` from the child process is never forwarded; on non-zero exit only a neutral category `hint=...` from a closed vocabulary is reported):
 
 ~~~bash
 uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py book-search "solid state chemistry" --limit 10 --year-from 2010
