@@ -19,6 +19,7 @@ from _lib.models import OutputFormat, _log_warn
 from _lib.render import _emit_output
 
 DEFAULT_BOOK_TIMEOUT_S = 60.0
+_ENV_TIMEOUT_KEY = "BOOK_RESOLVER_TIMEOUT_S"
 _MAX_STDERR_BYTES = 8192
 _STDERR_HINT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("timeout", ("timed out", "timeout", "deadline exceeded")),
@@ -110,12 +111,15 @@ def _invoke_book_resolver(
     sub_args: list[str],
 ) -> dict[str, Any]:
     argv = [*config.cmd, *sub_args]
+    child_env = dict(os.environ)
+    child_env[_ENV_TIMEOUT_KEY] = f"{config.timeout_s:g}"
     with tempfile.TemporaryFile() as err_sink:
         try:
             proc = subprocess.Popen(
                 argv,
                 stdout=subprocess.PIPE,
                 stderr=err_sink,
+                env=child_env,
             )
         except OSError as exc:
             raise BookResolverError(

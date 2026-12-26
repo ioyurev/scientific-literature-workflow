@@ -177,3 +177,26 @@ def test_book_get_classifies_stderr_without_leaking_raw_output(
     assert f"exit=3, hint={expected_hint}" in msg
     assert canary not in msg
     assert url_canary not in msg
+
+
+def test_book_get_passes_timeout_via_env(tmp_path: Path) -> None:
+    cfg = _write_stub(
+        tmp_path,
+        """
+import json, os, sys
+val = os.environ.get("BOOK_RESOLVER_TIMEOUT_S", "")
+if val != "42.5":
+    sys.stderr.write("wrong timeout env")
+    sys.exit(3)
+print(json.dumps({
+    "id": sys.argv[2],
+    "saved_path": "/tmp/item.epub",
+    "size_bytes": 10,
+    "extension": "epub",
+    "verified": True,
+}))
+""",
+    )
+    cfg = BookResolverConfig(cmd=cfg.cmd, timeout_s=42.5)
+    res = run_book_get(config=cfg, book_id="Book#1")
+    assert res["verified"] is True
