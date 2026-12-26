@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _lib.book_client import add_book_subparsers, dispatch_book_command
 from _lib.citation_resolver import run_paper_lookup
 from _lib.graph import run_graph
 from _lib.http_client import _get_env_secret
@@ -251,6 +252,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Allow interactive browser CDP verification in external PDF resolver instead of fast fail.",
     )
 
+    add_book_subparsers(subparsers)
     return parser
 
 
@@ -334,6 +336,9 @@ def main() -> None:
         else:
             rendered = _render_pdf_extract_markdown(pdf_result)
         _emit_output(rendered, args.output)
+        return
+
+    if dispatch_book_command(args):
         return
 
 
