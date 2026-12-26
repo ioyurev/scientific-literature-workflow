@@ -118,27 +118,13 @@ def test_external_resolver_does_not_leak_child_stderr(
     assert "SENSITIVE_EXTERNAL_HOST_TOKEN" not in captured.err
 
 
-def test_build_external_resolver_argv_adds_fast_flags_only_for_lit_pdf_provider() -> None:
-    provider_cfg = parse_external_pdf_resolver_cmd(
-        "uv run --no-project resolve-pdf", timeout_s=15.0, interactive=False
-    )
-    assert provider_cfg is not None
-    argv_bg = _build_external_resolver_argv("10.1016/j.test.2025", provider_cfg)
-    assert "--transport" in argv_bg
-    assert "--no-browser-cdp" in argv_bg
-    assert next(reversed(argv_bg)) == "10.1016/j.test.2025"
-
-    interactive_cfg = parse_external_pdf_resolver_cmd(
-        "uv run --no-project resolve-pdf", timeout_s=15.0, interactive=True
-    )
-    assert interactive_cfg is not None
-    argv_ui = _build_external_resolver_argv("10.1016/j.test.2025", interactive_cfg)
-    assert "--no-browser-cdp" not in argv_ui
-
-    generic_cfg = ExternalPdfResolverConfig(cmd=("python", "custom.py"), timeout_s=10.0)
-    assert _build_external_resolver_argv("10.1016/j.test.2025", generic_cfg) == [
+def test_build_external_resolver_argv_appends_doi() -> None:
+    cfg = parse_external_pdf_resolver_cmd("python custom.py --flag", timeout_s=15.0)
+    assert cfg is not None
+    assert _build_external_resolver_argv("10.1016/j.test.2025", cfg) == [
         "python",
         "custom.py",
+        "--flag",
         "10.1016/j.test.2025",
     ]
 

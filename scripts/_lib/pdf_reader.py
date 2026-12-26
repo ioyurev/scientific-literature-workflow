@@ -99,19 +99,7 @@ def _build_external_resolver_argv(
     doi: str,
     config: ExternalPdfResolverConfig,
 ) -> list[str]:
-    args = list(config.cmd)
-    is_lit_pdf_provider = any(
-        marker in tok
-        for tok in args
-        for marker in ("lit_pdf_provider", "resolve-pdf", "resolver.py")
-    )
-    if is_lit_pdf_provider and not config.interactive:
-        if "--transport" not in args:
-            args.extend(["--transport", "auto"])
-        if "--no-browser-cdp" not in args:
-            args.append("--no-browser-cdp")
-    args.append(doi)
-    return args
+    return [*config.cmd, doi]
 
 
 def _terminate_process_tree(proc: subprocess.Popen[bytes]) -> None:

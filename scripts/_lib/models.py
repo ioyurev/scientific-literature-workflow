@@ -226,14 +226,12 @@ class ExternalPdfResolverConfig:
 
     cmd: tuple[str, ...]
     timeout_s: float = 30.0
-    interactive: bool = False
 
 
 def parse_external_pdf_resolver_cmd(
     raw_cmd: str,
     *,
     timeout_s: float = 30.0,
-    interactive: bool = False,
 ) -> ExternalPdfResolverConfig | None:
     """Parse PDF_RESOLVER_CMD string into a tokenized command configuration."""
     cleaned_raw = raw_cmd.strip()
@@ -246,7 +244,6 @@ def parse_external_pdf_resolver_cmd(
     return ExternalPdfResolverConfig(
         cmd=cleaned_tokens,
         timeout_s=timeout_s,
-        interactive=interactive,
     )
 
 

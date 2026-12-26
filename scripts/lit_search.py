@@ -246,12 +246,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bypass local disk cache in .lit_search_cache/lit_search/.",
     )
     pdf_p.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds.")
-    pdf_p.add_argument(
-        "--interactive-resolver",
-        action="store_true",
-        help="Allow interactive browser CDP verification in external PDF resolver instead of fast fail.",
-    )
-
     add_book_subparsers(subparsers)
     return parser
 
@@ -321,7 +315,6 @@ def main() -> None:
         resolver_config = parse_external_pdf_resolver_cmd(
             _get_env_secret("PDF_RESOLVER_CMD"),
             timeout_s=args.timeout,
-            interactive=bool(args.interactive_resolver),
         )
         pdf_result = run_pdf_text(
             source=args.source,
