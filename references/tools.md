@@ -43,6 +43,8 @@ zotero-cli search --mode tag "calphad"
 | `--json` | flag | Emit structured JSON envelope on `stdout` instead of Markdown |
 
 > **Gotcha (`zotero-cli search --json` envelope):** The JSON envelope has the shape `{"ok": true, "command": "search", "schema": 1, "data": {"query": "...", "mode": "items", "count": N, "items": [...]}}`. The matched records list lives at `payload["data"]["items"]` (not top-level `data`). Always verify parsing with a positive control query when wrapping `zotero-cli search --json`.
+>
+> **Gotcha (`zotero-cli search` silent query simplification):** Multi-word queries (including `--qmode everything`) silently fall back to a single token when no exact match is found (e.g., `author only 'SmS'` or simplified to one word), returning unrelated items with exit code `0`. Always inspect the `*Note: Original search ... returned no results*` banner and verify returned titles before treating hits as relevant.
 
 ### 1.3 Inspecting items and reading full-text PDFs (Stage 2 & Stage 3)
 
@@ -73,7 +75,7 @@ zotero-cli annotations list --item-key <ITEM_KEY>
 zotero-cli synthesize --collection <COLLECTION_KEY> --tag <TAG> --format markdown
 ~~~
 
-> **Gotcha (PDF outline & scanned PDFs):** `zotero-cli outline` requires `PyMuPDF` (`uv tool install --upgrade 'zotero-mcp-server[pdf]'`). Older journal PDFs without an embedded OCR text layer return `*[No text layer on this page — it is a scanned image]*` from `zotero-cli read`; treat them as unread until OCR or visual inspection is performed.
+> **Gotcha (PDF outline & scanned PDFs):** `zotero-cli outline` requires `PyMuPDF` (`uv tool install --upgrade 'zotero-mcp-server[pdf]'`) and may emit that error message while still returning exit code `0`. Older journal PDFs without an embedded OCR text layer return `*[No text layer on this page — it is a scanned image]*` from `zotero-cli read`; treat them as unread until OCR or visual inspection is performed. In older scanned monographs with an OCR text layer, Cyrillic and Latin lookalikes can be mixed inside chemical formulas (e.g., Cyrillic `З` instead of digit `3` in `Sm3S4`), so zero exact ASCII hits do not prove absence of a phase or value without visual or fuzzy inspection.
 
 ### 1.4 Single-item citation lookup via `zotero-cli related`
 
@@ -112,7 +114,7 @@ uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py searc
 | `--year-from` | int (optional) | Lower bound on publication year |
 | `--year-to` | int (optional) | Upper bound on publication year |
 | `--sort` | `relevance` (default), `citations`, `year` | Sort merged results by API relevance/`query_overlap`, citations, or recency |
-| `--require-terms` | comma-separated strings | Keep only records matching at least one term (word-boundary/formula aware for short symbols) |
+| `--require-terms` | comma-separated strings | Keep only records matching at least one term (word-boundary/formula aware for short symbols; avoid broad generic nouns like `sulfate`/`lanthanide` or short prefixes like `Sm5` that let unrelated domains pass Crossref/OpenAlex filtering) |
 | `--exclude-terms` | comma-separated strings | Drop records matching any excluded term |
 | `--author` | string | Filter results by author surname substring |
 | `--compact` | flag | Omit full abstracts to keep multi-query sweeps compact |
