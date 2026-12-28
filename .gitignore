@@ -1,3 +1,8 @@
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
 # Local API/PDF cache produced by scripts/lit_search.py
 .lit_search_cache/
 
