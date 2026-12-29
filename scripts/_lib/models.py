@@ -22,7 +22,9 @@ ARXIV_BASE = "https://export.arxiv.org/api/query"
 DATACITE_BASE = "https://api.datacite.org"
 OPENAIRE_BASE = "https://api.openaire.eu/graph/v4"
 OPENAIRE_AAI_TOKEN_URL = "https://services.openaire.eu/uoa-user-management/api/users/getAccessToken"  # noqa: S105  # public OAuth token endpoint URL, not a secret
-OPENAIRE_OIDC_TOKEN_URL = "https://aai.openaire.eu/oidc/token"  # noqa: S105  # public OIDC token endpoint URL, not a secret
+OPENAIRE_OIDC_TOKEN_URL = (
+    "https://aai.openaire.eu/auth/realms/openaire/protocol/openid-connect/token"  # noqa: S105  # public OIDC token endpoint URL, not a secret
+)
 SCHOLEXPLORER_BASE = "https://api.scholexplorer.openaire.eu/v3"
 OPENCITATIONS_BASE = "https://api.opencitations.net/index/v2"
 WILEY_TDM_BASE = "https://api.wiley.com/onlinelibrary/tdm/v1/articles"

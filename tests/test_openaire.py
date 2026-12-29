@@ -635,7 +635,8 @@ def test_openaire_oidc_client_credentials_flow(
     monkeypatch.delenv("OPENAIRE_REFRESH_TOKEN", raising=False)
 
     def mock_urlopen(req: Any, timeout: float = 15.0) -> MockHTTPResponse:
-        assert "aai.openaire.eu/oidc/token" in req.full_url
+        oidc_suffix = "aai.openaire.eu/auth/realms/openaire/protocol/openid-connect/token"
+        assert oidc_suffix in req.full_url
         assert req.headers.get("Authorization", "").startswith("Basic ")
         return MockHTTPResponse({"access_token": "oidc_tok_999", "expires_in": 3600})
 
@@ -736,7 +737,8 @@ def test_openaire_oidc_410_cached_in_process_and_falls_back_to_aai(
 
     def mock_urlopen(req: Any, timeout: float = 15.0) -> MockHTTPResponse:
         nonlocal oidc_calls
-        if "aai.openaire.eu/oidc/token" in req.full_url:
+        oidc_suffix = "aai.openaire.eu/auth/realms/openaire/protocol/openid-connect/token"
+        if oidc_suffix in req.full_url:
             oidc_calls += 1
             raise urllib.error.HTTPError(req.full_url, 410, "Gone", {}, io.BytesIO(b"410 Gone"))
         if "getAccessToken" in req.full_url:
