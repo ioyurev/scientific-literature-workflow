@@ -27,6 +27,12 @@ OPENAIRE_OIDC_TOKEN_URL = (
 )
 SCHOLEXPLORER_BASE = "https://api.scholexplorer.openaire.eu/v3"
 OPENCITATIONS_BASE = "https://api.opencitations.net/index/v2"
+MP_SUMMARY_BASE = "https://api.materialsproject.org/materials/summary/"
+MP_SUMMARY_FIELDS = (
+    "material_id,formula_pretty,band_gap,is_gap_direct,"
+    "formation_energy_per_atom,energy_above_hull,volume,nsites,symmetry"
+)
+EV_TO_KJ_PER_MOL = 96.48533212331002
 WILEY_TDM_BASE = "https://api.wiley.com/onlinelibrary/tdm/v1/articles"
 WILEY_DOI_PREFIXES = ("10.1002/", "10.1111/", "10.1046/", "10.1034/", "10.1351/")
 
@@ -174,6 +180,7 @@ class PaperRecord:
     issue: str | None = None
     pages: str | None = None
     funders: tuple[str, ...] = ()
+    mp_summary: str | None = None
 
 
 @dataclass(frozen=True)
@@ -384,6 +391,7 @@ def _merge_records(primary: PaperRecord, secondary: PaperRecord) -> PaperRecord:
         issue=primary.issue or secondary.issue,
         pages=primary.pages or secondary.pages,
         funders=tuple(merged_funders),
+        mp_summary=primary.mp_summary or secondary.mp_summary,
     )
 
 

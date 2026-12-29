@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from _lib.models import (
     COMPACT_SNIPPET_CHARS,
@@ -15,6 +16,9 @@ from _lib.models import (
     PdfExtractResult,
     _log_warn,
 )
+
+if TYPE_CHECKING:
+    from _lib.mp_client import MpSummaryRecord
 
 
 def _format_author_label(authors: tuple[str, ...], year: int | None) -> str:
@@ -83,6 +87,8 @@ def _format_paper_markdown(
         lines.append(f"   - **Authors:** {', '.join(record.authors[:8])}")
     if record.funders and not compact:
         lines.append(f"   - **Funding / Grants:** {'; '.join(record.funders[:6])}")
+    if record.mp_summary:
+        lines.append(f"   - **Materials Project Summary:** `{record.mp_summary}`")
     if record.tldr:
         lines.append(f"   - **TLDR (navigational):** {record.tldr}")
     if record.abstract:
@@ -173,6 +179,45 @@ def _render_pdf_extract_markdown(result: PdfExtractResult) -> str:
         lines.append(
             "_...[Output truncated at --max-chars limit; use --pages or --query to narrow scope]..._\n"
         )
+    return "\n".join(lines)
+
+
+def _render_mp_markdown(records: list[MpSummaryRecord]) -> str:
+    lines = [f"## Materials Project Summary ({len(records)} records)\n"]
+    if not records:
+        lines.append("_No matching Materials Project records found._\n")
+        return "\n".join(lines)
+
+    for idx, rec in enumerate(records, start=1):
+        sg = rec.spacegroup_symbol or "?"
+        sg_num = f" (#{rec.spacegroup_number})" if rec.spacegroup_number is not None else ""
+        cs = f", {rec.crystal_system}" if rec.crystal_system else ""
+        lines.append(f"{idx}. **`{rec.material_id}`** — **{rec.formula}** (`{sg}`{sg_num}{cs})")
+        if rec.mismatch_warning:
+            lines.append(f"   - ⚠️ **{rec.mismatch_warning}**")
+        elif rec.requested_legacy_id and rec.requested_legacy_id != rec.material_id:
+            lines.append(f"   - **Requested ID:** `{rec.requested_legacy_id}`")
+        details: list[str] = []
+        if rec.nsites is not None:
+            z_txt = f", Z={rec.z_fu}" if rec.z_fu is not None else ""
+            details.append(f"nsites: `{rec.nsites}`{z_txt}")
+        if rec.volume is not None:
+            details.append(f"V: `{rec.volume:.2f}` Å³")
+        if rec.band_gap is not None:
+            gap_kind = "direct" if rec.is_gap_direct else "indirect"
+            details.append(f"E_g: `{rec.band_gap:.4f}` eV ({gap_kind})")
+        if rec.formation_energy_per_atom is not None:
+            kj_txt = (
+                f" (`{rec.formation_energy_kj_per_mol_fu:.2f}` kJ/mol f.u.)"
+                if rec.formation_energy_kj_per_mol_fu is not None
+                else ""
+            )
+            details.append(f"ΔfH°(0 K): `{rec.formation_energy_per_atom:.4f}` eV/atom{kj_txt}")
+        if rec.energy_above_hull is not None:
+            details.append(f"E_hull: `{rec.energy_above_hull:.4f}` eV/atom")
+        if details:
+            lines.append(f"   - {' | '.join(details)}")
+        lines.append("")
     return "\n".join(lines)
 
 

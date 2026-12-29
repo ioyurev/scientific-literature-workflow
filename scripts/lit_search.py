@@ -37,11 +37,13 @@ from _lib.models import (
     parse_external_pdf_resolver_cmd,
     set_bypass_cache,
 )
+from _lib.mp_client import lookup_mp_materials
 from _lib.pdf_reader import run_pdf_text
 from _lib.providers import run_search
 from _lib.render import (
     _emit_output,
     _render_graph_markdown,
+    _render_mp_markdown,
     _render_pdf_extract_markdown,
     _render_records_markdown,
 )
@@ -246,6 +248,38 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bypass local disk cache in .lit_search_cache/lit_search/.",
     )
     pdf_p.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds.")
+
+    mp_p = subparsers.add_parser(
+        "mp",
+        help="Query Materials Project Summary API (requires MP_API_KEY in env or .env).",
+    )
+    mp_p.add_argument(
+        "targets",
+        nargs="+",
+        help="Chemical formulas (e.g. 'Sm10S19', 'Sm2(SO4)3') or MP material IDs (e.g. 'mp-aaaaappe').",
+    )
+    mp_p.add_argument(
+        "--expect-formula",
+        type=str,
+        default=None,
+        help="Verify legacy mp-* ID against expected formula and fall back to formula search on mismatch.",
+    )
+    mp_p.add_argument(
+        "--format",
+        dest="output_format",
+        type=OutputFormat,
+        choices=list(OutputFormat),
+        default=OutputFormat.MARKDOWN,
+        help="Output format: markdown or json (default: markdown).",
+    )
+    mp_p.add_argument("--output", type=Path, default=None, help="Write output to file.")
+    mp_p.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Bypass local disk cache in .lit_search_cache/lit_search/.",
+    )
+    mp_p.add_argument("--timeout", type=float, default=20.0, help="HTTP timeout in seconds.")
+
     add_book_subparsers(subparsers)
     return parser
 
@@ -328,6 +362,20 @@ def main() -> None:
             rendered = json.dumps(asdict(pdf_result), ensure_ascii=False, indent=2)
         else:
             rendered = _render_pdf_extract_markdown(pdf_result)
+        _emit_output(rendered, args.output)
+        return
+
+    if args.subcommand == "mp":
+        mp_records = lookup_mp_materials(
+            args.targets,
+            expect_formula=args.expect_formula,
+            timeout=args.timeout,
+        )
+        rendered = (
+            json.dumps([asdict(r) for r in mp_records], ensure_ascii=False, indent=2)
+            if args.output_format is OutputFormat.JSON
+            else _render_mp_markdown(mp_records)
+        )
         _emit_output(rendered, args.output)
         return
 

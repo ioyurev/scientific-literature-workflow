@@ -11,6 +11,7 @@ from typing import Any
 
 from _lib.datacite_client import _lookup_datacite_single, find_related_datacite_datasets
 from _lib.http_client import (
+    _get_env_secret,
     _http_get_bytes,
     _http_get_json,
     _s2_headers,
@@ -36,6 +37,11 @@ from _lib.models import (
     _deduplicate_papers,
     _log_warn,
     _normalize_doi,
+)
+from _lib.mp_client import (
+    extract_mp_formula_from_osti_title,
+    format_mp_inline_summary,
+    lookup_mp_materials,
 )
 from _lib.openaire_auth import has_openaire_credentials
 from _lib.openaire_client import (
@@ -335,6 +341,17 @@ def run_paper_lookup(
                                 pdf_url=next(iter(oaire_lookup.green_oa_urls)),
                                 is_open_access=True,
                             )
+                    if (
+                        direct_rec.doi
+                        and direct_rec.doi.startswith("10.17188/")
+                        and _get_env_secret("MP_API_KEY")
+                    ):
+                        osti_formula = extract_mp_formula_from_osti_title(direct_rec.title)
+                        if osti_formula:
+                            mp_recs = lookup_mp_materials([osti_formula], timeout=timeout)
+                            mp_text = format_mp_inline_summary(mp_recs)
+                            if mp_text:
+                                direct_rec = replace(direct_rec, mp_summary=mp_text)
                     results.append(direct_rec)
                     if include_datasets:
                         dc_ds = find_related_datacite_datasets(target_id, timeout=timeout)
