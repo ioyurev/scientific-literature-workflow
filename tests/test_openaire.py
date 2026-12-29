@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import time
 import types
@@ -176,6 +177,35 @@ class MockHTTPResponse:
         exc_tb: types.TracebackType | None,
     ) -> None:
         _ = (exc_type, exc_val, exc_tb)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_env_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent unit tests from reading real .env credential files on disk."""
+    for name in (
+        "OPENAIRE_CLIENT_ID",
+        "OPENAIRE_CLIENT_SECRET",
+        "OPENAIRE_REFRESH_TOKEN",
+        "OPENAIRE_API_TOKEN",
+        "S2_API_KEY",
+        "WILEY_TDM_TOKEN",
+        "WILEY_TDM_CLIENT_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    def _env_only(*names: str) -> str:
+        for name in names:
+            val = os.environ.get(name, "").strip()
+            if val:
+                return val
+        return ""
+
+    monkeypatch.setattr("_lib.http_client._get_env_secret", _env_only)
+    monkeypatch.setattr("_lib.openaire_auth._get_env_secret", _env_only)
+
+
+# Keep pytest autouse fixture referenced for vulture.
+_ = _isolate_env_files
 
 
 def test_token_caching_and_atomic_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -612,6 +642,111 @@ def test_openaire_oidc_client_credentials_flow(
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
     tok = get_openaire_access_token()
     assert tok == "oidc_tok_999"
+
+
+def test_aai_refresh_token_rotation_and_env_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_openaire_runtime_state()
+    session_file = tmp_path / "openaire_session.json"
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
+    monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "rf_env_1")
+
+    seen_rf: list[str] = []
+
+    def mock_urlopen(req: Any, timeout: float = 15.0) -> MockHTTPResponse:
+        seen_rf.append(req.full_url)
+        if "refreshToken=rf_env_1" in req.full_url:
+            if len(seen_rf) == 1:
+                return MockHTTPResponse(
+                    {"access_token": "acc_1", "expires_in": 3600, "refresh_token": "rf_rot_2"}
+                )
+            return MockHTTPResponse(
+                {"access_token": "acc_4", "expires_in": 3600, "refresh_token": "rf_rot_4"}
+            )
+        if "refreshToken=rf_rot_2" in req.full_url:
+            return MockHTTPResponse(
+                {"access_token": "acc_2", "expires_in": 3600, "refresh_token": "rf_rot_3"}
+            )
+        if "refreshToken=rf_rot_3" in req.full_url:
+            raise urllib.error.HTTPError(
+                req.full_url, 400, "Bad Request", {}, io.BytesIO(b"expired_rotated")
+            )
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+
+    assert get_openaire_access_token() == "acc_1"
+    cached_1 = _load_session_cache()
+    assert cached_1 is not None
+    assert cached_1.refresh_token == "rf_rot_2"
+
+    # Force expiry of access_token and verify rotated rf_rot_2 is preferred over .env rf_env_1
+    _save_session_cache("acc_1", -10, refresh_token="rf_rot_2")  # noqa: S106
+    assert get_openaire_access_token() == "acc_2"
+    _, second_url = seen_rf
+    assert "refreshToken=rf_rot_2" in second_url
+
+    # Force expiry again and reject rf_rot_3 -> fallback to rf_env_1 succeeds
+    _save_session_cache("acc_2", -10, refresh_token="rf_rot_3")  # noqa: S106
+    assert get_openaire_access_token() == "acc_4"
+    cached_4 = _load_session_cache()
+    assert cached_4 is not None
+    assert cached_4.refresh_token == "rf_rot_4"
+
+
+def test_http_401_recovery_preserves_rotated_refresh_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_openaire_runtime_state()
+    session_file = tmp_path / "openaire_session.json"
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
+    _save_session_cache("stale_acc", 3600, refresh_token="rf_cached_only")  # noqa: S106
+    assert has_openaire_credentials() is True
+
+    def mock_urlopen(req: Any, timeout: float = 35.0) -> MockHTTPResponse:
+        if "getAccessToken" in req.full_url:
+            assert "refreshToken=rf_cached_only" in req.full_url
+            return MockHTTPResponse(
+                {"access_token": "acc_new", "expires_in": 3600, "refresh_token": "rf_cached_2"}
+            )
+        if req.headers.get("Authorization") == "Bearer stale_acc":
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b""))
+        return MockHTTPResponse({"header": {"numFound": 1}, "results": [SAMPLE_OPENAIRE_ITEM]})
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+    data = _openaire_request_json("https://api.openaire.eu/graph/v4/research-products?search=test")
+    assert data is not None
+    updated = _load_session_cache()
+    assert updated is not None
+    assert updated.refresh_token == "rf_cached_2"
+
+
+def test_openaire_oidc_410_cached_in_process_and_falls_back_to_aai(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reset_openaire_runtime_state()
+    session_file = tmp_path / "openaire_session.json"
+    monkeypatch.setattr("_lib.openaire_auth._get_session_cache_path", lambda: session_file)
+    monkeypatch.setenv("OPENAIRE_CLIENT_ID", "demo-client")
+    monkeypatch.setenv("OPENAIRE_CLIENT_SECRET", "demo-secret")  # pragma: allowlist secret
+    monkeypatch.setenv("OPENAIRE_REFRESH_TOKEN", "rf_fallback")
+
+    oidc_calls = 0
+
+    def mock_urlopen(req: Any, timeout: float = 15.0) -> MockHTTPResponse:
+        nonlocal oidc_calls
+        if "aai.openaire.eu/oidc/token" in req.full_url:
+            oidc_calls += 1
+            raise urllib.error.HTTPError(req.full_url, 410, "Gone", {}, io.BytesIO(b"410 Gone"))
+        if "getAccessToken" in req.full_url:
+            return MockHTTPResponse({"access_token": "acc_aai", "expires_in": 3600})
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+    assert get_openaire_access_token(force_refresh=True) == "acc_aai"
+    assert get_openaire_access_token(force_refresh=True) == "acc_aai"
+    assert oidc_calls == 1
 
 
 def test_s2_fields_exclude_tldr_and_403_disables_s2(
