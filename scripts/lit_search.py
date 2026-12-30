@@ -212,9 +212,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     pdf_p = subparsers.add_parser(
         "pdf-text",
-        help="Extract full text from an external Open Access PDF URL or local PDF path (invoke via uv run --script).",
+        help=(
+            "Extract full text from a DOI (preferred for external papers), "
+            "direct OA PDF URL, or local PDF path (invoke via uv run --script)."
+        ),
     )
-    pdf_p.add_argument("source", help="Direct PDF URL or local file path.")
+    pdf_p.add_argument(
+        "source",
+        help=(
+            "DOI (enables OA mirrors, Wiley TDM, PDF_RESOLVER_CMD, and DOI cache), "
+            "direct PDF URL, or local file path."
+        ),
+    )
     pdf_p.add_argument(
         "--pages",
         type=str,

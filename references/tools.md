@@ -187,6 +187,8 @@ For papers already in local Zotero, always use `zotero-cli outline` and `zotero-
 - **Persistent two-tier skill cache (`.agents/skills/scientific-literature-workflow/.lit_search_cache/lit_search/`):** Regardless of working directory (overridable via `LIT_SEARCH_CACHE_DIR`), downloaded `.pdf` files and extracted page arrays (`.pages.json`) are cached on disk under `pdf/`, HTTP API responses are cached under `http/` for 7 days, and OpenAIRE session tokens are stored in `openaire_session.json` (use `--no-cache` to bypass HTTP and PDF caches). Subsequent `pdf-text` calls with different `--pages` or `--query` arguments read directly from `.pages.json` in milliseconds without network calls or re-running `pypdf`.
 - **100% page-level term hit summary (`--query`):** When `--query "term1,term2"` is passed, `pdf-text` scans all selected pages before applying the `--max-chars` page-body truncation and prepends a `### Query Term Hit Summary (100% of selected pages scanned)` section reporting exact hit counts (`0 hits` or `N hits`), matching page numbers, and up to 4 contextual snippets per term.
 
+> **Gotcha (non-DOI publisher URLs skip fallbacks and miss cache):** `pdf-text` activates Wiley TDM, OpenAlex/OpenAIRE OA mirrors, and `PDF_RESOLVER_CMD` only when `_normalize_doi` extracts a DOI from `source`. Publisher URLs without a literal DOI (for example, ScienceDirect `.../pii/...` URLs) skip all DOI-based fallbacks on HTTP 403 and cache under a separate `url_<hash>` key instead of `doi_<slug>_<hash>`. Always pass the article DOI directly for journal papers before asking the user for a PDF.
+
 ~~~bash
 uv run --script .agents/skills/scientific-literature-workflow/scripts/lit_search.py pdf-text \
   "https://arxiv.org/pdf/2301.00001.pdf" \

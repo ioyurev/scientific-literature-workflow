@@ -5,10 +5,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import pytest
+import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
@@ -19,6 +17,7 @@ from _lib.pdf_reader import (
     _build_external_resolver_argv,
     _fetch_oa_pdf_bytes_for_doi,
     _invoke_external_pdf_resolver,
+    run_pdf_text,
 )
 
 
@@ -140,3 +139,74 @@ def test_external_resolver_timeout_terminates_fast(
     captured = capsys.readouterr()
     assert res is None
     assert "TimeoutExpired" in captured.err
+
+
+def test_pdf_text_url_without_doi_skips_fallbacks_and_guides_to_doi(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    marker = tmp_path / "resolver_invoked.marker"
+    helper = tmp_path / "marker_resolver.py"
+    helper.write_text(
+        f"from pathlib import Path\nimport sys\nPath({str(marker)!r}).write_text('called')\nsys.exit(2)\n",
+        encoding="utf-8",
+    )
+    cfg = ExternalPdfResolverConfig(cmd=(sys.executable, str(helper)), timeout_s=10.0)
+    monkeypatch.setenv("LIT_SEARCH_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(
+        "_lib.pdf_reader._http_get_bytes", lambda url, timeout, extra_headers=None: None
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_pdf_text(
+            source="https://publisher.example/science/article/pii/ABC123/pdf",
+            pages_spec=None,
+            query_terms=(),
+            max_chars=500,
+            timeout=5.0,
+            external_resolver_config=cfg,
+        )
+
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 2
+    assert not marker.exists()
+    assert "contains no DOI" in captured.err
+    assert "article DOI" in captured.err
+
+
+def test_pdf_text_url_with_doi_runs_doi_fallback_without_no_doi_hint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    marker = tmp_path / "resolver_invoked.marker"
+    helper = tmp_path / "marker_resolver.py"
+    helper.write_text(
+        f"from pathlib import Path\nimport sys\nPath({str(marker)!r}).write_text('called')\nsys.exit(2)\n",
+        encoding="utf-8",
+    )
+    cfg = ExternalPdfResolverConfig(cmd=(sys.executable, str(helper)), timeout_s=10.0)
+    monkeypatch.setenv("LIT_SEARCH_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr("_lib.pdf_reader._fetch_wiley_tdm_pdf", lambda _src, _to: None)
+    monkeypatch.setattr(
+        "_lib.pdf_reader._http_get_bytes", lambda url, timeout, extra_headers=None: None
+    )
+    monkeypatch.setattr("_lib.pdf_reader._http_get_json", lambda url, timeout: None)
+    monkeypatch.setattr("_lib.pdf_reader.lookup_openaire_green_oa_urls", lambda doi, timeout: ())
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_pdf_text(
+            source="https://publisher.example/doi/10.1016/j.test.2025/pdf",
+            pages_spec=None,
+            query_terms=(),
+            max_chars=500,
+            timeout=5.0,
+            external_resolver_config=cfg,
+        )
+
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 2
+    assert marker.exists()
+    assert "contains no DOI" not in captured.err
+    assert "DOI-based fallbacks yielded no accessible PDF" in captured.err

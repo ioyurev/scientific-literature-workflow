@@ -352,11 +352,19 @@ def run_pdf_text(
                         external_resolver_config=external_resolver_config,
                     )
                 if raw_bytes is None or not raw_bytes.startswith(b"%PDF-"):
-                    _log_warn(
-                        f"Source '{source}' did not return a valid PDF stream "
-                        "(publisher HTTP 403 / Cloudflare challenge). "
-                        "Use 'zotero-cli read' if the item is in local Zotero, or ask the user for the PDF."
-                    )
+                    if _normalize_doi(cleaned_source) is None:
+                        _log_warn(
+                            f"Source '{source}' did not return a valid PDF stream and contains no DOI, "
+                            "so DOI-based fallbacks (OA mirrors, Wiley TDM, PDF_RESOLVER_CMD) were skipped. "
+                            "Re-run with the article DOI instead of the publisher URL, "
+                            "use 'zotero-cli read' if available locally, or ask the user for the PDF."
+                        )
+                    else:
+                        _log_warn(
+                            f"Source '{source}' did not return a valid PDF stream "
+                            "and DOI-based fallbacks yielded no accessible PDF. "
+                            "Use 'zotero-cli read' if the item is in local Zotero, or ask the user for the PDF."
+                        )
                     sys.exit(2)
             else:
                 _log_warn(f"Local PDF file not found: {source}")

@@ -37,10 +37,10 @@ Every selected candidate must be a separate list item with a **clickable hyperli
 >   *Venue, Citations: N, Seed overlap: K.*
 >   *Why it may be relevant (from abstract/metadata):* [Reason for selection.]
 >
-> **External paywalled sources (full text required from user):**
+> **External paywalled sources (only after `lit_search.py pdf-text <DOI>` returns no PDF — full text required from user):**
 > - 🔗 **[Author et al., year — Article title](https://doi.org/10.xxxx/zzzzz)** `[External — PDF required]`
 >   *Venue, Citations: N.*
->   *Why it may be relevant (from abstract/metadata):* [Reason for selection. Please provide the PDF or add to Zotero to verify.]
+>   *Why it may be relevant (from abstract/metadata):* [Reason for selection. `pdf-text <DOI>` returned no accessible PDF; please provide the PDF or add to Zotero to verify.]
 
 **Prohibited vs. permitted phrasing at Stage 2:**
 - ❌ *"As shown in [Author et al., 2021], the transition occurs at 1420 K…"* (if only abstract/snippet was seen and full text has not been read via `zotero-cli` or PDF)
