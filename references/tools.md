@@ -75,7 +75,7 @@ zotero-cli annotations list --item-key <ITEM_KEY>
 zotero-cli synthesize --collection <COLLECTION_KEY> --tag <TAG> --format markdown
 ~~~
 
-> **Gotcha (PDF outline & scanned PDFs):** `zotero-cli outline` requires `PyMuPDF` (`uv tool install --upgrade 'zotero-mcp-server[pdf]'`) and may emit that error message while still returning exit code `0`. Older journal PDFs without an embedded OCR text layer (or with only a publisher watermark layer) must **never be silently skipped**: first check for a machine-readable / OA copy via `lit_search.py`, then run local OCR (e.g., `ocrmypdf` / `tesseract`) into a temporary directory and replace the scanned Zotero attachment with the OCR/text-layer PDF once the user explicitly approves Zotero modification. In older scanned monographs with an OCR text layer, Cyrillic and Latin lookalikes can be mixed inside chemical formulas (e.g., Cyrillic `З` instead of digit `3` in `Sm3S4`), so zero exact ASCII hits do not prove absence of a phase or value without visual or fuzzy inspection.
+> **Gotcha (PDF outline & scanned PDFs):** `zotero-cli outline` requires `PyMuPDF` (`uv tool install --upgrade 'zotero-mcp-server[pdf]'`) and may emit that error message while still returning exit code `0`. Older journal PDFs without an embedded OCR text layer (or with only a publisher watermark layer) must **never be silently skipped**: first check for a machine-readable / OA copy via `lit_search.py`, then run local OCR (e.g., `ocrmypdf` / `tesseract` — on Windows also probe `C:\Program Files\Tesseract-OCR\tesseract.exe` even when `tesseract` is absent from `PATH`, and prefer `import pymupdf` over deprecated `import fitz`) into a temporary directory and replace the scanned Zotero attachment with the OCR/text-layer PDF once the user explicitly approves Zotero modification. In older scanned monographs and publisher PDFs with an OCR/embedded text layer, Cyrillic and Latin lookalikes can be mixed inside chemical formulas (e.g., Cyrillic `З` instead of digit `3` in `Sm3S4`), subscripts may be Unicode (`₄`, `₂`), and superscripts/signs may flatten (e.g., `10 3 Pa` for `10⁻³ Pa`), so zero exact ASCII hits do not prove absence of a phase or value without Unicode/fuzzy or visual inspection.
 
 ### 1.4 Single-item citation lookup via `zotero-cli related`
 
@@ -230,6 +230,7 @@ uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py mp mp
 
 - **Legacy ID migration gotcha (MP API v0.88+):** Old numeric IDs (`mp-<digits>`) were migrated to `mp-aaaa*` IDs; querying an old numeric ID via `?material_ids=` may return an unrelated phase (`mp-541103` → `MnF4`) or 0 records (`mp-16954`). Prefer formula queries (`"Sm10S19"`) or pass `--expect-formula` when checking a legacy `mp-*` ID so mismatches trigger a warning and automatic formula fallback.
 - When `MP_API_KEY` is configured, `paper 10.17188/*` (Materials Project OSTI dataset DOIs) automatically attaches the top Summary API card (`material_id`, space group, $Z$, `E_g`, $\Delta_f H^\circ_{0\text{ K}}$, `E_hull`).
+- **OQMD REST API note:** Direct requests to `https://oqmd.org/oqmdapi/formationenergy` may return `HTTP 503` or time out; retry through the proxy profile (`with-proxy`), and prefer `/formationenergy` over `/entry` (which frequently times out).
 
 ---
 
