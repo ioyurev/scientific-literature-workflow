@@ -40,8 +40,10 @@ zotero-cli search --mode tag "calphad"
 | `--collection` | `COLLECTION_KEY` | Restrict search to a specific Zotero collection |
 | `--limit` | int | Cap number of returned items |
 | `--all-libraries` | flag | Search across all accessible local Zotero libraries |
-| `--json` | flag | Emit structured JSON envelope on `stdout` instead of Markdown |
+| `--json` | flag (global, **before** subcommand) | Emit structured JSON envelope on `stdout` instead of Markdown (`zotero-cli --json <cmd> ...`) |
 
+> **Gotcha (`zotero-cli --json` position & false-success on `WinError 10061`):** `--json` is a global flag placed strictly **before** the subcommand (`zotero-cli --json add doi ...`; passing it after the subcommand fails with exit code `2`). When desktop Zotero is not running (`ZOTERO_LOCAL=true`), `zotero-cli --json add doi` still returns exit code `0` with `{"ok": true, "data": {"text": "Error adding by DOI: ..."}}` (`WinError 10061`) — always inspect `data.text` and verify the created `ITEM_KEY` via `zotero-cli get metadata <ITEM_KEY>` instead of trusting exit code `0` alone.
+>
 > **Gotcha (`zotero-cli search --json` envelope):** The JSON envelope has the shape `{"ok": true, "command": "search", "schema": 1, "data": {"query": "...", "mode": "items", "count": N, "items": [...]}}`. The matched records list lives at `payload["data"]["items"]` (not top-level `data`). Always verify parsing with a positive control query when wrapping `zotero-cli search --json`.
 >
 > **Gotcha (`zotero-cli search` silent query simplification):** Multi-word queries (including `--qmode everything`) silently fall back to a single token when no exact match is found (e.g., `author only 'SmS'` or simplified to one word), returning unrelated items with exit code `0`. Always inspect the `*Note: Original search ... returned no results*` banner and verify returned titles before treating hits as relevant.
