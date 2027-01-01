@@ -233,6 +233,10 @@ uv run .agents/skills/scientific-literature-workflow/scripts/lit_search.py mp mp
 - **Legacy ID migration gotcha (MP API v0.88+):** Old numeric IDs (`mp-<digits>`) were migrated to `mp-aaaa*` IDs; querying an old numeric ID via `?material_ids=` may return an unrelated phase (`mp-541103` → `MnF4`) or 0 records (`mp-16954`). Prefer formula queries (`"Sm10S19"`) or pass `--expect-formula` when checking a legacy `mp-*` ID so mismatches trigger a warning and automatic formula fallback.
 - When `MP_API_KEY` is configured, `paper 10.17188/*` (Materials Project OSTI dataset DOIs) automatically attaches the top Summary API card (`material_id`, space group, $Z$, `E_g`, $\Delta_f H^\circ_{0\text{ K}}$, `E_hull`).
 - **OQMD REST API note:** Direct requests to `https://oqmd.org/oqmdapi/formationenergy` may return `HTTP 503` or time out; retry through the proxy profile (`with-proxy`), and prefer `/formationenergy` over `/entry` (which frequently times out).
+- **COD REST / OPTIMADE & provider registry notes:**
+  - `COD REST` (`https://www.crystallography.net/cod/result?formula=...&format=json`) requires **Hill-order** formulas with spaces (`formula=F3+Nd` returns matches, whereas `formula=Nd+F3` and `text=NdF3` return `0`).
+  - `COD OPTIMADE` (`https://www.crystallography.net/cod/optimade/v1/structures?filter=elements HAS ALL "Nd","F"`) works reliably for element-set queries across `535 261` structures.
+  - Use `https://providers.optimade.org/providers.json` (via `with-proxy`) to discover active OPTIMADE providers (`mp`, `cod`, `alexandria`, `oqmd`, `jarvis`, `tcod`); the older `https://www.optimade.org/providers.json` returns `HTTP 404` / TLS timeout.
 
 ---
 
